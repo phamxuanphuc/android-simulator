@@ -12,6 +12,7 @@ The on-screen interface is in Vietnamese.
 - Screenshots and screen recordings, saved to your Desktop
 - Notes: draw on the screen in six colours and copy the picture, ready to paste into the chat
 - Starts your Android virtual devices without opening a separate window
+- Connects real phones and TVs over USB or Wi-Fi: finds devices on your network, pairs with the 6-digit code, or takes an IP address
 - No emulator yet? It installs Google's official one and creates a phone or TV for you. Android Studio and Java are not needed
 
 ## Requirements
@@ -20,7 +21,7 @@ The on-screen interface is in Vietnamese.
 - Node.js 20 or newer on your `PATH`
 - For the emulator: 6 to 9 GB of free disk space. An Android SDK you already have is used, found through `ANDROID_HOME`, `ANDROID_SDK_ROOT` or `~/Library/Android/sdk`
 
-For a real phone, turn on USB or wireless debugging and accept the prompt on the phone.
+For a real phone or TV, turn on USB or wireless debugging in its developer options.
 
 ## Install
 
@@ -44,6 +45,16 @@ Type `/android-sim` and open the address it prints, or ask Claude to open the An
 
 A running emulator is opened by itself. A real phone is opened only after you pick it from the device menu.
 
+### Connecting a real device
+
+Choose "Kết nối máy thật" (connect a real device) in the device menu.
+
+- **USB:** turn on USB debugging, plug in the cable and accept the prompt on the device.
+- **Wi-Fi, Android 11 or newer:** turn on wireless debugging and choose to pair with a code. The device appears in the list; type its 6-digit code.
+- **Android TV, or a device that is not listed:** type its address, such as `192.168.1.20`. Port 5555 is used when you leave it out.
+
+Without `adb`, the page offers to install Google's platform tools (17 MB). Only use wireless debugging on a network you trust.
+
 ### Installing the emulator
 
 With no virtual device, the page offers to install one; the device menu always has "Tạo máy ảo mới" (create a new virtual device). Before anything is downloaded you see each package, its size, the folder it goes to and Google's licence terms, and nothing starts until you press "Đồng ý và cài" (agree and install). A phone needs up to 2.3 GB of downloads, a TV up to 1.4 GB; packages you already have are skipped and never overwritten. An interrupted download continues where it stopped.
@@ -58,7 +69,7 @@ With no virtual device, the page offers to install one; the device menu always h
 ### Everything it runs
 
 - `node server/server.mjs`, in the background, when you type `/android-sim` or Claude calls the plugin's `open` tool. Its address and log are kept in the plugin's own data folder.
-- `adb` on the device you are viewing: `screenrecord` for the live picture and recordings, `screencap` for screenshots, `input` for touch and keys, `getprop`, `pm list features` and `dumpsys window displays` to learn its version, type and screen size, `pull` and `rm` for its own recording file, and `emu` to name or rotate an emulator. `adb devices` lists what is connected, and connected devices are asked their version and type for the device menu.
+- `adb` on the device you are viewing: `screenrecord` for the live picture and recordings, `screencap` for screenshots, `input` for touch and keys, `getprop`, `pm list features` and `dumpsys window displays` to learn its version, type and screen size, `pull` and `rm` for its own recording file, and `emu` to name or rotate an emulator. `adb mdns services` finds devices on your network while the connection dialog is open, and `adb pair`, `adb connect` and `adb disconnect` run when you press their buttons. `adb devices` lists what is connected, and connected devices are asked their version and type for the device menu.
 - `emulator -list-avds`, and `emulator -avd <name> -no-window` when you press Start.
 - `osascript`, only to put a note's picture on the clipboard. The temporary file is deleted right after.
 
@@ -70,5 +81,5 @@ The plugin has no package dependencies.
 
 ```bash
 claude plugin test .
-node --test server/h264.check.mjs server/setup.check.mjs
+node --test server/*.check.mjs
 ```

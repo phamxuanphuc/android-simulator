@@ -1,7 +1,7 @@
 {
   "name": "android-simulator",
-  "version": "1.0.0",
-  "description": "See and control an Android emulator, Android TV or phone inside the Claude desktop app: smooth live video, touch, keyboard, a TV remote, screenshots, recordings and notes. Installs the emulator for you if you have none.",
+  "version": "1.1.0",
+  "description": "See and control an Android emulator, Android TV or phone inside the Claude desktop app: smooth live video, touch, keyboard, a TV remote, screenshots, recordings and notes. Connects real devices over USB or Wi-Fi, and installs the emulator for you if you have none.",
   "license": "MIT",
   "keywords": [
     "android",

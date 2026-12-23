@@ -96,3 +96,9 @@ test('huỷ giữa chừng thì dừng và cài lại được', async t => {
   await setup.install('phone', ['lic'], () => {})
   assert.equal((await settle(setup)).phase, 'ready')
 })
+test('chỉ dùng máy thật: cài riêng adb, không tạo máy ảo', async t => {
+  const { sdk, avdHome, setup } = await world(t)
+  await setup.install('adb', ['lic'], () => assert.fail('không được khởi động máy ảo'))
+  const job = await settle(setup)
+  assert.equal(job.phase, 'ready', job.error); assert.deepEqual(await readdir(sdk), ['platform-tools']); assert.ok(!existsSync(avdHome))
+})

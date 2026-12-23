@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { existsSync } from 'node:fs'
 import { splitter } from './h264.mjs'
 import { createSetup } from './setup.mjs'
+import { createConnector, isWireless } from './connect.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const SDK = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT || join(homedir(), 'Library/Android/sdk')
@@ -29,6 +30,8 @@ const run = (file, args, options = {}) => new Promise((resolve, reject) =>
     error ? reject(new Error(String(stderr).trim() || error.message)) : resolve(stdout)))
 const adb = (serial, ...args) => run(ADB, ['-s', serial, ...args])
 
+const connector = createConnector({ adb: (...args) => run(ADB, args), devices: () => devices() })
+
 async function devices() {
   if (!existsSync(ADB)) return []
   const text = await run(ADB, ['devices', '-l'])
@@ -36,7 +39,7 @@ async function devices() {
     const m = /^(\S+)\s+(device|offline|unauthorized)\b(.*)$/.exec(line.trim())
     if (!m) return []
     const isEmulator = m[1].startsWith('emulator-')
-    return [{ serial: m[1], state: m[2], isEmulator, name: (/model:(\S+)/.exec(m[3])?.[1] ?? m[1]).replaceAll('_', ' ') }]
+    return [{ serial: m[1], state: m[2], isEmulator, isWireless: isWireless(m[1]), name: (/model:(\S+)/.exec(m[3])?.[1] ?? m[1]).replaceAll('_', ' ') }]
   })
 }
 // Tên dễ đọc và phiên bản Android, hỏi một lần cho mỗi thiết bị.
@@ -194,6 +197,15 @@ const actions = {
     return {}
   },
   // Xem trước dung lượng và điều khoản; chỉ `install` mới tải, sau khi người dùng đồng ý.
+  // Kết nối máy thật: chỉ chạy khi người dùng mở hộp kết nối và bấm nút.
+  async nearby() {
+    if (!existsSync(ADB)) return { isMissing: true, devices: [], found: [] }
+    const now = await connector.nearby()
+    return { ...now, devices: await Promise.all(now.devices.map(describe)) }
+  },
+  connect: ({ address }) => connector.connect(address),
+  pair: ({ address, code }) => connector.pair(address, code),
+  disconnect: ({ serial }) => connector.disconnect(serial),
   setup: ({ kind }) => setup.describe(kind),
   install: ({ kind, licenses }) => setup.install(kind, licenses, avd => actions.boot({ avd })),
   async job() { return { job: setup.job() } },

@@ -14,6 +14,7 @@ const isApple = process.arch === 'arm64' || /Apple/.test(cpus()[0]?.model ?? '')
 const HOST = isApple ? { arch: 'aarch64', abi: 'arm64-v8a', cpu: 'arm64' } : { arch: 'x64', abi: 'x86_64', cpu: 'x86_64' }
 const KINDS = {
   phone: { tag: 'google_apis', display: 'Google APIs', avd: 'Phone_API_36', name: 'Android 16 cho điện thoại', width: 1080, height: 2400, density: 420 },
+  adb: { isToolOnly: true },
   tv: { tag: 'android-tv', display: 'Android TV', avd: 'TV_API_36', name: 'Android 16 cho TV', width: 1920, height: 1080, density: 320 },
 }
 const unescape = text => text.replace(/&(lt|gt|quot|apos|amp);/g, (_, n) => ({ lt: '<', gt: '>', quot: '"', apos: "'", amp: '&' })[n])
@@ -41,9 +42,11 @@ export function createSetup({ sdk, avdHome, base = GOOGLE, host = HOST, retryMs 
   let control = null
 
   const parts = kind => {
+    const tools = { name: 'Công cụ kết nối (adb)', path: 'platform-tools', dir: 'platform-tools', proof: 'adb', list: '' }
+    if (kind.isToolOnly) return [tools]
     const image = `system-images/android-36/${kind.tag}/${host.abi}`
     return [
-      { name: 'Công cụ kết nối (adb)', path: 'platform-tools', dir: 'platform-tools', proof: 'adb', list: '' },
+      tools,
       { name: 'Trình giả lập', path: 'emulator', dir: 'emulator', proof: 'emulator', list: '' },
       { name: kind.name, path: image.replaceAll('/', ';'), dir: image, proof: 'system.img', list: `sys-img/${kind.tag}/` },
     ]
@@ -68,7 +71,7 @@ export function createSetup({ sdk, avdHome, base = GOOGLE, host = HOST, retryMs 
     while (!existsSync(at)) at = dirname(at)
     const { bavail, bsize } = await statfs(at)
     const total = missing.reduce((sum, p) => sum + p.size, 0)
-    return { missing, total, free: bavail * bsize, need: total * 3 + 2e9 }
+    return { missing, total, free: bavail * bsize, need: total * 3 + (KINDS[id].isToolOnly ? 0 : 2e9) }
   }
 
   async function download(part, file, signal) {
@@ -150,10 +153,12 @@ export function createSetup({ sdk, avdHome, base = GOOGLE, host = HOST, retryMs 
         await unpack(part, file, signal)
       }
       signal.throwIfAborted()
-      job.phase = 'create'
-      job.avd = await createAvd(kind)
+      if (!kind.isToolOnly) {
+        job.phase = 'create'
+        job.avd = await createAvd(kind)
+        await onReady(job.avd)
+      }
       await rm(cache, { recursive: true, force: true })
-      await onReady(job.avd)
       job.phase = 'ready'
     } catch (error) {
       // Phần đã tải được giữ lại để lần sau tải tiếp.
