@@ -1,0 +1,14 @@
+{
+  "name": "android-simulator",
+  "owner": {
+    "name": "phamxuanphuc"
+  },
+  "description": "Android Simulator for Claude Code",
+  "plugins": [
+    {
+      "name": "android-simulator",
+      "source": "./",
+      "description": "See and control an Android emulator, Android TV or phone inside the Claude desktop app."
+    }
+  ]
+}

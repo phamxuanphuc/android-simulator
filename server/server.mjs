@@ -1,0 +1,285 @@
+// Máy chủ cục bộ: chuyển luồng H.264 của thiết bị sang trang xem và nhận thao tác.
+// Chỉ nghe ở 127.0.0.1 và mọi yêu cầu phải có khoá trong URL.
+import { createServer } from 'node:http'
+import { spawn, execFile } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import { mkdtemp, readFile, writeFile, stat, unlink, rm } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { join, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { existsSync } from 'node:fs'
+import { splitter } from './h264.mjs'
+import { createSetup } from './setup.mjs'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const SDK = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT || join(homedir(), 'Library/Android/sdk')
+const ADB = join(SDK, 'platform-tools/adb')
+const EMULATOR = join(SDK, 'emulator/emulator')
+const AVD_HOME = process.env.ANDROID_AVD_HOME || join(process.env.ANDROID_USER_HOME || join(homedir(), '.android'), 'avd')
+const setup = createSetup({ sdk: SDK, avdHome: AVD_HOME })
+const infoFile = process.argv[2]
+const token = randomBytes(18).toString('hex')
+
+const KEYS = {
+  back: 4, home: 3, recents: 187, power: 26, volume_up: 24, volume_down: 25, play_pause: 85,
+  up: 19, down: 20, left: 21, right: 22, center: 23, enter: 66, backspace: 67, delete: 112, tab: 61,
+}
+const run = (file, args, options = {}) => new Promise((resolve, reject) =>
+  execFile(file, args, { timeout: 15000, maxBuffer: 64 << 20, ...options }, (error, stdout, stderr) =>
+    error ? reject(new Error(String(stderr).trim() || error.message)) : resolve(stdout)))
+const adb = (serial, ...args) => run(ADB, ['-s', serial, ...args])
+
+async function devices() {
+  if (!existsSync(ADB)) return []
+  const text = await run(ADB, ['devices', '-l'])
+  return text.split('\n').slice(1).flatMap(line => {
+    const m = /^(\S+)\s+(device|offline|unauthorized)\b(.*)$/.exec(line.trim())
+    if (!m) return []
+    const isEmulator = m[1].startsWith('emulator-')
+    return [{ serial: m[1], state: m[2], isEmulator, name: (/model:(\S+)/.exec(m[3])?.[1] ?? m[1]).replaceAll('_', ' ') }]
+  })
+}
+// Tên dễ đọc và phiên bản Android, hỏi một lần cho mỗi thiết bị.
+const traits = new Map()
+async function describe(device) {
+  if (device.state !== 'device') { traits.delete(device.serial); return device }
+  if (!traits.has(device.serial)) {
+    const [version, features, avd] = await Promise.all([
+      adb(device.serial, 'shell', 'getprop ro.build.version.release').catch(() => ''),
+      adb(device.serial, 'shell', 'pm list features').catch(() => ''),
+      device.isEmulator ? adb(device.serial, 'emu', 'avd', 'name').catch(() => '') : '',
+    ])
+    // Máy đang khởi động chưa trả lời đủ thì để lần sau hỏi lại.
+    if (!version.trim() || !features.trim()) return device
+    traits.set(device.serial, {
+      version: version.trim(),
+      isTv: /android\.software\.leanback|android\.hardware\.type\.television/.test(features),
+      ...(avd ? { avd: avd.split('\n')[0].trim(), name: avd.split('\n')[0].trim().replaceAll('_', ' ') } : {}),
+    })
+  }
+  return { ...device, ...traits.get(device.serial) }
+}
+async function avds() {
+  if (!existsSync(EMULATOR)) return []
+  const text = await run(EMULATOR, ['-list-avds']).catch(() => '')
+  return text.split('\n').map(l => l.trim()).filter(l => /^[\w.-]+$/.test(l))
+}
+async function known(serial) {
+  if (!(await devices()).some(d => d.serial === serial && d.state === 'device')) throw new Error('Không thấy thiết bị này.')
+  return serial
+}
+async function screenSize(serial) {
+  const text = await adb(serial, 'shell', 'dumpsys window displays | grep -m1 -o "cur=[0-9]*x[0-9]*"')
+  const m = /cur=(\d+)x(\d+)/.exec(text)
+  if (!m) throw new Error('Không đọc được kích thước màn hình.')
+  return { width: +m[1], height: +m[2] }
+}
+
+// Mỗi thiết bị một shell mở sẵn; lệnh sau chờ lệnh trước, và chỉ giữ MOVE mới nhất.
+const shells = new Map()
+function shellFor(serial) {
+  let s = shells.get(serial)
+  if (s) return s
+  const child = spawn(ADB, ['-s', serial, 'shell'], { stdio: ['pipe', 'pipe', 'ignore'] })
+  s = { queue: [], isBusy: false, child }
+  let seen = ''
+  const next = () => {
+    const job = s.queue.shift()
+    s.isBusy = !!job
+    if (job) child.stdin.write(`${job.command} </dev/null >/dev/null 2>&1; echo __done__\n`)
+  }
+  s.push = (command, isMove = false) => {
+    if (isMove && s.queue.at(-1)?.isMove) s.queue.pop()
+    s.queue.push({ command, isMove })
+    if (!s.isBusy) next()
+  }
+  child.stdout.on('data', data => {
+    seen += data
+    while (seen.includes('__done__')) { seen = seen.slice(seen.indexOf('__done__') + 8); next() }
+  })
+  child.stdin.on('error', () => {})
+  child.on('error', () => shells.delete(serial))
+  child.on('exit', () => shells.delete(serial))
+  shells.set(serial, s)
+  return s
+}
+const quote = text => `'${text.replaceAll("'", `'\\''`)}'`
+
+function input(serial, event, size) {
+  const shell = shellFor(serial)
+  if (event.type === 'key') {
+    if (!Object.hasOwn(KEYS, event.key)) throw new Error('Phím không hỗ trợ.')
+    return shell.push(`input keyevent ${KEYS[event.key]}`)
+  }
+  if (event.type === 'text') {
+    if (typeof event.text !== 'string' || !/^[\x20-\x7e]{1,500}$/.test(event.text)) throw new Error('Chỉ gõ được chữ không dấu.')
+    return shell.push(`input text ${quote(event.text.replaceAll(' ', '%s'))}`)
+  }
+  const action = { down: 'DOWN', move: 'MOVE', up: 'UP' }[event.type]
+  const at = (part, full) => Math.round(Math.min(1, Math.max(0, Number(part))) * (full - 1))
+  const x = at(event.x, size.width), y = at(event.y, size.height)
+  if (!action || !Number.isFinite(x) || !Number.isFinite(y)) throw new Error('Thao tác không hợp lệ.')
+  shell.push(`input motionevent ${action} ${x} ${y}`, event.type === 'move')
+}
+
+const sizes = new Map()
+let viewers = 0
+let lastSeen = Date.now()
+
+async function stream(request, response, serial) {
+  await known(serial)
+  const size = await screenSize(serial)
+  sizes.set(serial, size)
+  const scale = Math.min(1, 1280 / Math.max(size.width, size.height))
+  const even = n => Math.round((n * scale) / 8) * 8
+  response.writeHead(200, { 'content-type': 'application/octet-stream', 'cache-control': 'no-store', 'x-size': `${size.width}x${size.height}` })
+  response.flushHeaders()
+  response.socket?.setNoDelay(true)
+  const child = spawn(ADB, ['-s', serial, 'exec-out',
+    `screenrecord --output-format=h264 --size ${even(size.width)}x${even(size.height)} --bit-rate 8000000 --time-limit 180 -`],
+  { stdio: ['ignore', 'pipe', 'ignore'] })
+  viewers++
+  const split = splitter((data, isKey) => {
+    // Trang xem chậm thì đóng luồng để nó nối lại, thay vì dồn hình cũ.
+    if (response.writableLength > 8 << 20) return child.kill()
+    const head = Buffer.alloc(5)
+    head.writeUInt32BE(data.length, 0)
+    head[4] = isKey ? 1 : 0
+    response.write(Buffer.concat([head, data]))
+  }, serial.startsWith('emulator-') ? 25 : 60, () => child.kill())
+  child.stdout.on('data', split.push)
+  // Xoay màn hình đổi kích thước: đóng luồng để trang nối lại theo cỡ mới.
+  const watch = setInterval(async () => {
+    const now = await screenSize(serial).catch(() => null)
+    if (now && (now.width !== size.width || now.height !== size.height)) child.kill()
+  }, 2000)
+  let isOver = false
+  const end = () => {
+    if (isOver) return
+    isOver = true
+    viewers--; lastSeen = Date.now()
+    clearInterval(watch); split.stop(); child.kill(); response.end()
+  }
+  child.on('exit', end); child.on('error', end); response.on('close', end)
+}
+
+const recordings = new Map()
+const stamp = () => {
+  const d = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString()
+  return `${d.slice(0, 10)} ${d.slice(11, 19).replaceAll(':', '.')}`
+}
+const actions = {
+  async state() {
+    const [found, names] = await Promise.all([devices(), avds()])
+    const list = await Promise.all(found.map(describe))
+    // Máy ảo đang bật nhưng chưa trả lời tên thì chưa liệt kê, tránh bật nó lần hai.
+    const isUnsure = list.some(d => d.isEmulator && !d.avd)
+    return { devices: list, avds: isUnsure ? [] : names.filter(n => !list.some(d => d.avd === n)), job: setup.job() }
+  },
+  async info({ serial }) {
+    const device = await describe({ serial: await known(serial), state: 'device', isEmulator: serial.startsWith('emulator-') })
+    return { isTv: !!device.isTv, isRecording: recordings.has(serial) }
+  },
+  async input({ serial, events }) {
+    const size = sizes.get(serial)
+    if (!size || !Array.isArray(events)) throw new Error('Chưa mở màn hình thiết bị này.')
+    for (const event of events.slice(0, 200)) input(serial, event, size)
+    return {}
+  },
+  async boot({ avd }) {
+    if (!(await avds()).includes(avd)) throw new Error('Không có máy ảo này.')
+    const child = spawn(EMULATOR, ['-avd', avd, '-no-window'], { detached: true, stdio: 'ignore', env: { ...process.env, ANDROID_SDK_ROOT: SDK, ANDROID_AVD_HOME: AVD_HOME } })
+    child.on('error', () => {})
+    child.unref()
+    return {}
+  },
+  // Xem trước dung lượng và điều khoản; chỉ `install` mới tải, sau khi người dùng đồng ý.
+  setup: ({ kind }) => setup.describe(kind),
+  install: ({ kind, licenses }) => setup.install(kind, licenses, avd => actions.boot({ avd })),
+  async job() { return { job: setup.job() } },
+  async cancel() { setup.cancel(); return {} },
+  async rotate({ serial }) {
+    if (!serial?.startsWith('emulator-')) throw new Error('Chỉ xoay được máy ảo.')
+    await adb(serial, 'emu', 'rotate')
+    return {}
+  },
+  async shot({ serial }) {
+    const png = await run(ADB, ['-s', await known(serial), 'exec-out', 'screencap', '-p'], { encoding: 'buffer' })
+    const path = join(homedir(), 'Desktop', `Android ${stamp()}.png`)
+    await writeFile(path, png)
+    return { path }
+  },
+  async record({ serial }) {
+    const running = recordings.get(serial)
+    if (!running) {
+      await known(serial)
+      const file = `/sdcard/claude-${Date.now()}.mp4`
+      const pid = (await adb(serial, 'shell', `nohup screenrecord --time-limit 180 ${file} >/dev/null 2>&1 & echo $!`)).trim()
+      if (!/^\d+$/.test(pid)) throw new Error('Không quay được màn hình.')
+      recordings.set(serial, { file, pid })
+      return { isRecording: true }
+    }
+    recordings.delete(serial)
+    await adb(serial, 'shell', `kill -2 ${running.pid} 2>/dev/null; n=0; while kill -0 ${running.pid} 2>/dev/null && [ $n -lt 20 ]; do n=$((n+1)); sleep 0.25; done`)
+    const path = join(homedir(), 'Desktop', `Android ${stamp()}.mp4`)
+    await adb(serial, 'pull', running.file, path)
+    await adb(serial, 'shell', `rm ${running.file}`)
+    if (!(await stat(path)).size) throw new Error('Video trống.')
+    return { isRecording: false, path }
+  },
+  async note({ png }) {
+    const data = Buffer.from(String(png), 'base64')
+    if (data.readUInt32BE(0) !== 0x89504e47) throw new Error('Ảnh không hợp lệ.')
+    // Chép bằng macOS: trình duyệt nhúng có thể chặn trang ghi ảnh vào clipboard.
+    const folder = await mkdtemp('/tmp/android-note-')
+    const path = join(folder, 'ghi-chu.png')
+    try {
+      await writeFile(path, data, { mode: 0o600 })
+      await run('/usr/bin/osascript', ['-e', 'on run argv', '-e', 'set the clipboard to (read (POSIX file (item 1 of argv)) as «class PNGf»)', '-e', 'end run', path])
+    } finally {
+      await rm(folder, { recursive: true, force: true })
+    }
+    return {}
+  },
+}
+
+const server = createServer(async (request, response) => {
+  const json = (status, body) => { response.writeHead(status, { 'content-type': 'application/json' }); response.end(JSON.stringify(body)) }
+  try {
+    const { port } = server.address()
+    const url = new URL(request.url, `http://127.0.0.1:${port}`)
+    // Kiểm Host để trang web lạ không trỏ tên miền của nó về máy này.
+    if (request.headers.host !== `127.0.0.1:${port}` || url.searchParams.get('k') !== token) return json(403, { error: 'Sai khoá.' })
+    lastSeen = Date.now()
+    if (request.method === 'GET' && url.pathname === '/') {
+      response.writeHead(200, {
+        'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer',
+        'content-security-policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src data: blob:; frame-ancestors 'none'",
+      })
+      return response.end(await readFile(join(here, 'index.html')))
+    }
+    if (request.method === 'GET' && url.pathname === '/stream') return await stream(request, response, url.searchParams.get('serial'))
+    const name = url.pathname.slice(1)
+    if (request.method !== 'POST' || !Object.hasOwn(actions, name)) return json(404, { error: 'Không có.' })
+    const chunks = []
+    let length = 0
+    for await (const c of request) { length += c.length; if (length > 32 << 20) throw new Error('Quá lớn.'); chunks.push(c) }
+    json(200, await actions[name](JSON.parse(Buffer.concat(chunks).toString() || '{}')))
+  } catch (error) {
+    if (response.headersSent) response.end()
+    else json(500, { error: String(error.message).slice(0, 300) })
+  }
+})
+server.listen(0, '127.0.0.1', async () => {
+  const info = { url: `http://127.0.0.1:${server.address().port}/?k=${token}`, pid: process.pid }
+  if (infoFile) await writeFile(infoFile, JSON.stringify(info), { mode: 0o600 })
+  else console.log(info.url)
+})
+// Không ai xem trong 10 phút thì tự tắt.
+setInterval(() => { if (!viewers && !recordings.size && !setup.isBusy() && Date.now() - lastSeen > 600000) stop() }, 30000)
+async function stop() {
+  for (const s of shells.values()) s.child.kill()
+  if (infoFile) await unlink(infoFile).catch(() => {})
+  process.exit(0)
+}
+process.on('SIGTERM', stop)

@@ -1,0 +1,392 @@
+<!doctype html>
+<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Trình mô phỏng Android</title>
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#faf9f7,#191919);--text:light-dark(#1f1f1e,#ececec);--dim:light-dark(#6f6e69,#8f8f8f);--line:light-dark(#e2e0da,#323232);
+--bar:light-dark(#fff,#121212);--hover:light-dark(#efede8,#2a2a2a);--menu:light-dark(#fff,#232323);--solid:light-dark(#1f1f1e,#efefef);--on-solid:light-dark(#fff,#191919);--focus:#6b9cff;--rim:#6f7072;--rim-dark:#58595b}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;display:flex;flex-direction:column;background:var(--bg);color:var(--text);font:14px/1.45 -apple-system,system-ui,sans-serif;overflow:hidden;-webkit-font-smoothing:antialiased;user-select:none}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+button:disabled{cursor:default}#menu button:disabled{opacity:.45}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+svg{display:block;width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+[hidden]{display:none!important}
+header{flex:none;height:46px;padding:0 10px 0 6px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line);position:relative;z-index:3}
+#picker{display:flex;align-items:center;gap:6px;height:32px;padding:0 6px 0 8px;border-radius:8px;min-width:0}
+#picker:hover,#picker[aria-expanded=true]{background:var(--hover)}
+#picker b{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#picker span{color:var(--dim);font-size:13px;white-space:nowrap}#picker svg{width:16px;height:16px;color:var(--dim);flex:none}
+.zoom{display:flex;align-items:center;color:var(--dim)}
+.zoom button{width:32px;height:32px;display:grid;place-items:center;border-radius:8px}.zoom button:hover{background:var(--hover);color:var(--text)}
+.zoom button+button{margin-left:9px;position:relative}.zoom button+button::before{content:"";position:absolute;left:-5px;top:8px;height:16px;width:1px;background:var(--line)}
+#menu{position:absolute;top:42px;left:8px;min-width:270px;max-width:calc(100vw - 16px);padding:5px;background:var(--menu);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 32px #0006}
+#menu p{margin:7px 9px 4px;color:var(--dim);font-size:12px}
+#menu button{width:100%;display:flex;align-items:center;gap:10px;padding:7px 9px;border-radius:8px;text-align:left}
+#menu button:not(:disabled):hover,#menu button:focus-visible{background:var(--hover)}
+#menu button>svg{color:var(--dim);flex:none}#menu button>svg:last-child{margin-left:auto;width:16px;height:16px;color:var(--text)}#menu small{display:block;color:var(--dim);font-size:12px}
+main{flex:1;min-height:0;display:flex;align-items:stretch}
+#stage{flex:1;min-width:0;overflow:auto;display:flex;padding:22px}
+#rig{margin:auto;position:relative;flex:none}
+/* Thân máy: viền kim loại, viền đen, rồi màn hình. */
+#device{position:relative;padding:var(--bezel);border-radius:var(--round);background:#000;box-shadow:inset 0 0 0 1px #000,0 0 0 var(--rim-w) var(--rim),0 0 0 calc(var(--rim-w) + 1px) light-dark(#8d8e90,#8a8b8d);outline:none}
+#glass{position:relative;width:var(--w);height:var(--h);border-radius:max(3px,calc(var(--round) - var(--bezel)));overflow:hidden;background:var(--bg);box-shadow:0 0 0 1px #2c2c2c}
+#glass.live{background:#000}
+canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}#ink{pointer-events:none}#glass:not(.live) canvas{visibility:hidden}
+.side{position:absolute;left:calc(100% + var(--rim-w));width:5px;border-radius:0 2.5px 2.5px 0;background:var(--rim-dark)}
+.side::after{content:"";position:absolute;inset:-4px -14px -4px -3px}.side:hover{background:#9a9b9d}.side:active{transform:translateX(-2px)}
+#vu{top:17%;height:9%}#vd{top:27%;height:9%}#pw{top:41%;height:11%}
+.tv .side,.wide .side{display:none}
+.foot{display:none;position:absolute;top:calc(100% + var(--rim-w));width:9%;height:11px;background:linear-gradient(var(--rim-dark),var(--rim));clip-path:polygon(28% 0,72% 0,100% 100%,0 100%)}
+.tv .foot{display:block}.foot.l{left:14%}.foot.r{right:14%}
+#idle{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;padding:0 9% 7%;text-align:center;container-type:size}
+#idle i{margin-top:auto;width:62px;height:62px;border-radius:18px;background:var(--solid);color:var(--on-solid);display:grid;place-items:center;flex:none}#idle i svg{width:30px;height:30px}
+#idle h1{margin:20px 0 6px;font-size:22px;font-weight:650;letter-spacing:-.01em}#idle p{margin:0;color:var(--dim);max-width:32ch}
+#idle .go{margin-top:auto;display:flex;width:100%;max-width:320px;height:44px;flex:none;border-radius:22px;background:var(--solid);color:var(--on-solid);align-items:center}
+#start{flex:1;height:100%;font-weight:500;padding-left:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#more{width:46px;height:22px;border-left:1px solid color-mix(in srgb,currentColor 30%,transparent);display:grid;place-items:center}
+@container (max-height:330px){#idle i{width:44px;height:44px;border-radius:13px}#idle h1{margin:10px 0 2px;font-size:18px}}
+.spin{width:26px;height:26px;margin:auto;border-radius:50%;border:2.5px solid var(--line);border-top-color:var(--text);animation:r .8s linear infinite}@keyframes r{to{transform:rotate(1turn)}}
+/* Remote cùng chất liệu với thân máy. */
+#remote{flex:none;align-self:center;margin:0 26px 0 4px;width:122px;padding:16px 12px 22px;border-radius:34px;display:flex;flex-direction:column;align-items:center;gap:13px;background:linear-gradient(#1d1d1e,#0e0e0f);color:#d6d6d6;box-shadow:0 0 0 2.5px var(--rim),0 0 0 3.5px light-dark(#8d8e90,#8a8b8d)}
+#remote button{width:42px;height:42px;border-radius:50%;background:#2b2b2d;display:grid;place-items:center;transition:background .12s}
+#remote button:hover{background:#3b3b3e}#remote button:active,#remote button.hit{background:#5a5a5e}
+#remote .pw{width:34px;height:34px;color:#ff7168}#remote .pw svg{width:17px;height:17px}
+#remote .pad{position:relative;width:98px;height:98px;border-radius:50%;background:#2b2b2d}
+#remote .pad button{position:absolute;background:none;width:34px;height:34px}#remote .pad button:hover{background:#414144}
+#remote .pad svg{width:16px;height:16px}
+.pad [data-key=up]{top:0;left:32px}.pad [data-key=up] svg{transform:rotate(180deg)}.pad [data-key=down]{bottom:0;left:32px}
+.pad [data-key=left]{left:0;top:32px}.pad [data-key=left] svg{transform:rotate(90deg)}.pad [data-key=right]{right:0;top:32px}.pad [data-key=right] svg{transform:rotate(-90deg)}
+#remote .pad [data-key=center]{left:29px;top:29px;width:40px;height:40px;background:#ececec;color:#191919;font-size:12px;font-weight:650}#remote .pad [data-key=center]:hover{background:#fff}#remote .pad [data-key=center]:active,#remote .pad [data-key=center].hit{background:#bdbdbd}
+.duo{display:flex;gap:14px}
+#remote .vol{display:flex;flex-direction:row;background:#2b2b2d;border-radius:21px;width:98px}#remote .vol button{width:49px;background:none;font-size:20px;font-weight:300}#remote .vol button:first-child{border-radius:21px 0 0 21px}#remote .vol button:last-child{border-radius:0 21px 21px 0}#remote .vol button:hover{background:#3b3b3e}
+footer{flex:none;display:flex;justify-content:center;padding:4px 12px 16px;position:relative}
+#tools{display:flex;flex-wrap:wrap;justify-content:center;gap:2px;padding:4px;background:var(--bar);border:1px solid var(--line);border-radius:14px;color:var(--dim)}
+#tools button{min-width:36px;height:34px;display:grid;place-items:center;border-radius:10px;padding:0 6px}
+#tools button:hover{background:var(--hover);color:var(--text)}#tools button[aria-pressed=true]{background:var(--solid);color:var(--on-solid)}
+#tools #record[aria-pressed=true]{background:#d93a30;color:#fff;animation:p 1.4s ease-in-out infinite}@keyframes p{50%{opacity:.65}}
+#tools #save{background:var(--solid);color:var(--on-solid);padding:0 12px;font-weight:500;margin-left:2px}
+#colors{display:flex;align-items:center;padding:0 4px;margin-left:3px;border-left:1px solid var(--line)}
+#tools #colors button{min-width:28px;width:28px;height:34px;padding:0}#tools #colors button:hover{background:none}
+#colors button::before{content:"";width:17px;height:17px;border-radius:50%;background:var(--c);box-shadow:0 0 0 1px light-dark(#0003,#fff5);transition:transform .12s}
+#colors button:hover::before{transform:scale(1.12)}#colors button[aria-checked=true]::before{box-shadow:0 0 0 2px var(--bar),0 0 0 4px var(--text)}
+.nav{display:flex;gap:2px;padding-right:5px;margin-right:3px;border-right:1px solid var(--line)}
+#say{position:absolute;bottom:calc(100% + 6px);left:50%;transform:translateX(-50%);max-width:min(560px,calc(100vw - 32px));padding:7px 14px;border-radius:12px;background:var(--menu);border:1px solid var(--line);box-shadow:0 8px 24px #0005;overflow-wrap:anywhere;text-align:center;user-select:text;z-index:2;width:max-content}
+#say:empty{display:none}
+#setup{width:min(460px,calc(100vw - 32px));max-height:calc(100vh - 48px);padding:22px;border:1px solid var(--line);border-radius:18px;background:var(--menu);color:var(--text);box-shadow:0 24px 70px #0008;overflow:auto}
+#setup::backdrop{background:#0007}#setup h2{margin:0 0 6px;font-size:18px;font-weight:650;letter-spacing:-.01em}#setup p{margin:0;color:var(--dim);overflow-wrap:anywhere}
+#setup ul{list-style:none;margin:16px 0;padding:0;border-top:1px solid var(--line)}#setup li{display:flex;justify-content:space-between;gap:16px;padding:9px 0;border-bottom:1px solid var(--line)}#setup li span:last-child{color:var(--dim);white-space:nowrap;font-variant-numeric:tabular-nums}
+#setup details{margin-top:12px}#setup summary{cursor:pointer;color:var(--text)}#setup pre{max-height:180px;overflow:auto;margin:8px 0 0;padding:10px;border:1px solid var(--line);border-radius:10px;font:11px/1.5 ui-monospace,monospace;white-space:pre-wrap;user-select:text}
+#setup .act{display:flex;justify-content:flex-end;gap:8px;margin-top:20px}#setup .act button{height:36px;padding:0 16px;border-radius:18px;font-weight:500}#setup .act button:hover{background:var(--hover)}#setup .act .main,#setup .act .main:hover{background:var(--solid);color:var(--on-solid)}#setup .act button:disabled{opacity:.45}
+#setup .bar{height:6px;margin:18px 0 8px;border-radius:3px;background:var(--line);overflow:hidden}#setup .bar i{display:block;height:100%;background:var(--text);border-radius:3px;transition:width .4s}
+@media(max-width:600px){main{flex-direction:column}#stage{padding:14px}#remote{flex-direction:row;width:auto;margin:4px auto 14px;padding:10px 16px;border-radius:30px;gap:12px}.duo,#remote .vol{flex-direction:column;gap:8px}#remote .vol{width:42px;gap:0;border-radius:21px}#remote .vol button{width:42px;height:46px}#remote .vol button:first-child{border-radius:0 0 21px 21px;order:2}#remote .vol button:last-child{border-radius:21px 21px 0 0}}
+@media(prefers-reduced-motion:reduce){*{animation-duration:3s!important;transition:none!important}}
+</style></head><body>
+<header><button id="picker" aria-haspopup="menu" aria-expanded="false"><b id="name">Trình mô phỏng Android</b><span id="version"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></button>
+<div id="menu" role="menu" hidden></div>
+<div class="zoom"><button id="zout" title="Thu nhỏ" aria-label="Thu nhỏ"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16.200 16.200 4.300 4.300M8 11h6"/></svg></button><button id="zfit" title="Vừa khung" aria-label="Vừa khung"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16.200 16.200 4.300 4.300M8.500 10V8.500H10M12 8.500h1.500V10M13.500 12v1.500H12M10 13.500H8.500V12"/></svg></button><button id="zone" title="Cỡ thật" aria-label="Cỡ thật"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16.200 16.200 4.300 4.300M9.800 9.300 11.300 8.200v5.600"/></svg></button><button id="zin" title="Phóng to" aria-label="Phóng to"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16.200 16.200 4.300 4.300M8 11h6M11 8v6"/></svg></button></div></header>
+<main><div id="stage"><div id="rig"><div id="device" tabindex="0" aria-label="Màn hình Android"><div id="glass"><canvas id="screen"></canvas><canvas id="ink"></canvas><div id="idle"></div></div></div>
+<button class="side" id="vu" data-key="volume_up" title="Tăng âm lượng" aria-label="Tăng âm lượng"></button><button class="side" id="vd" data-key="volume_down" title="Giảm âm lượng" aria-label="Giảm âm lượng"></button><button class="side" id="pw" data-key="power" title="Nguồn" aria-label="Nguồn"></button><i class="foot l"></i><i class="foot r"></i></div></div>
+<div id="remote" role="group" aria-label="Remote TV" hidden><button data-key="power" title="Nguồn" aria-label="Nguồn" class="pw"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v8M7 6.3a8 8 0 1 0 10 0"/></svg></button>
+<div class="pad"><button data-key="up" title="Lên" aria-label="Lên"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></button><button data-key="left" title="Trái" aria-label="Trái"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></button><button data-key="center" title="Chọn">OK</button><button data-key="right" title="Phải" aria-label="Phải"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></button><button data-key="down" title="Xuống" aria-label="Xuống"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></button></div>
+<div class="duo"><button data-key="back" title="Quay lại" aria-label="Quay lại"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7 4 12l5 5M4 12h11a5 5 0 0 1 0 10"/></svg></button><button data-key="home" title="Trang chủ" aria-label="Trang chủ"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11.2 12 4l8 7.2V19a1.5 1.5 0 0 1-1.5 1.5H15V15a3 3 0 0 0-6 0v5.5H5.5A1.5 1.5 0 0 1 4 19z"/></svg></button></div><button data-key="play_pause" title="Phát hoặc dừng" aria-label="Phát hoặc dừng"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 6.500 8 5.500-8 5.500zM16 6.500v11M20 6.500v11"/></svg></button>
+<div class="vol"><button data-key="volume_down" title="Giảm âm lượng" aria-label="Giảm âm lượng">−</button><button data-key="volume_up" title="Tăng âm lượng" aria-label="Tăng âm lượng">+</button></div></div></main>
+<dialog id="setup"></dialog><footer><div id="say" role="status"></div><div id="tools" role="toolbar" aria-label="Công cụ"><div class="nav"><button data-key="back" title="Quay lại" aria-label="Quay lại"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7 4 12l5 5M4 12h11a5 5 0 0 1 0 10"/></svg></button><button data-key="home" title="Trang chủ" aria-label="Trang chủ"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11.2 12 4l8 7.2V19a1.5 1.5 0 0 1-1.5 1.5H15V15a3 3 0 0 0-6 0v5.5H5.5A1.5 1.5 0 0 1 4 19z"/></svg></button><button data-key="recents" title="Đa nhiệm" aria-label="Đa nhiệm"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="3"/></svg></button></div>
+<button id="rotate" title="Xoay máy" aria-label="Xoay máy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="9" width="9" height="12" rx="2.2"/><path d="M12 4.5h3a4 4 0 0 1 4 4V11M16.5 8.8 19 11.3l2.5-2.5M7.5 12h2"/></svg></button><button id="shot" title="Chụp ảnh, lưu ra Desktop" aria-label="Chụp ảnh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 8h2.8l1.6-2.5h6.2L16.700 8h2.800A1.500 1.500 0 0 1 21 9.500v8.500a1.500 1.500 0 0 1-1.500 1.500h-15A1.500 1.500 0 0 1 3 18V9.500A1.500 1.500 0 0 1 4.500 8z"/><circle cx="12" cy="13.500" r="3"/></svg></button><button id="record" title="Quay video, lưu ra Desktop" aria-label="Quay video" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.500" y="5.500" width="13" height="13" rx="2.500"/><path d="m15.500 10.500 6-3v9l-6-3"/></svg></button><button id="draw" title="Ghi chú lên hình" aria-label="Ghi chú" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 20 1.200-4.700L16.300 4.200a1.700 1.700 0 0 1 2.400 0l1.100 1.100a1.700 1.700 0 0 1 0 2.400L8.700 18.800zM14 6.500l3.500 3.500"/></svg></button><div id="colors" role="radiogroup" aria-label="Màu bút" hidden><button role="radio" data-color="#ff3b30" aria-checked="true" title="Đỏ" aria-label="Màu đỏ" style="--c:#ff3b30"></button><button role="radio" data-color="#ffcc00" aria-checked="false" title="Vàng" aria-label="Màu vàng" style="--c:#ffcc00"></button><button role="radio" data-color="#34c759" aria-checked="false" title="Xanh lá" aria-label="Màu xanh lá" style="--c:#34c759"></button><button role="radio" data-color="#2f8cff" aria-checked="false" title="Xanh dương" aria-label="Màu xanh dương" style="--c:#2f8cff"></button><button role="radio" data-color="#ffffff" aria-checked="false" title="Trắng" aria-label="Màu trắng" style="--c:#ffffff"></button><button role="radio" data-color="#000000" aria-checked="false" title="Đen" aria-label="Màu đen" style="--c:#000000"></button></div><button id="save" hidden>Chép ảnh</button></div></footer>
+<script>
+const $ = id => document.getElementById(id)
+const k = new URLSearchParams(location.search).get('k')
+const screen2d = $('screen').getContext('2d'), ink = $('ink').getContext('2d')
+const ICON = {"phone": "<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><rect x=\"7\" y=\"3\" width=\"10\" height=\"18\" rx=\"2.500\"/><path d=\"M11 5.800h2\"/></svg>", "tv": "<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><rect x=\"3\" y=\"5\" width=\"18\" height=\"12\" rx=\"2\"/><path d=\"M8 20.500h8\"/></svg>", "check": "<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"m5 12.500 4.500 4.500L19 7.500\"/></svg>", "chev": "<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"m7 10 5 5 5-5\"/></svg>"}
+let serial = null, isTv = false, isDrawing = false, session = 0, zoom = 1, isLive = false
+let size = { width: 1080, height: 2400 }, devices = [], avds = [], booting = null, sayTimer
+// Lời nhắn tự ẩn, trừ khi đang ở chế độ cần hướng dẫn.
+const say = (text, isSticky = false) => {
+  $('say').textContent = text; clearTimeout(sayTimer)
+  if (text && !isSticky) sayTimer = setTimeout(() => { $('say').textContent = '' }, 6000)
+}
+async function call(name, body = {}) {
+  const r = await fetch(`/${name}?k=${k}`, { method: 'POST', body: JSON.stringify(body) })
+  const data = await r.json()
+  if (!r.ok) throw new Error(data.error)
+  return data
+}
+const attempt = work => async () => { try { await work() } catch (e) { say(e.message) } }
+
+// Thao tác gửi nối đuôi; trong lúc chờ thì gom lại, MOVE chỉ giữ cái mới nhất.
+let outbox = [], isSending = false
+async function send(event) {
+  if (!serial) return
+  if (event.type === 'move' && outbox.at(-1)?.type === 'move') outbox.pop()
+  outbox.push(event)
+  if (isSending) return
+  isSending = true
+  while (outbox.length) {
+    const events = outbox; outbox = []
+    await call('input', { serial, events }).catch(e => say(e.message))
+  }
+  isSending = false
+}
+
+function fit() {
+  const { width: aw, height: ah } = $('stage').getBoundingClientRect()
+  const isWide = size.width > size.height, short = Math.min(size.width, size.height)
+  // Viền tính theo cạnh ngắn để máy nhỏ hay to đều cân.
+  const solve = k => { const s = short * k; return { bezel: isTv ? Math.max(5, s * .014) : Math.max(8, s * .036), rim: isTv ? 2 : Math.max(3, s * .012), round: isTv ? Math.max(8, s * .022) : s * .15 } }
+  const pad = 44 + (isTv ? 14 : 12)
+  let k = Math.min((aw - pad) / size.width, (ah - pad) / size.height)
+  for (let i = 0; i < 4; i++) { const b = solve(k), e = 2 * (b.bezel + b.rim); k = Math.max(.05, Math.min((aw - pad - e) / size.width, (ah - pad - e) / size.height)) }
+  fitted = k; k *= zoom
+  const b = solve(k), r = $('rig')
+  for (const [n, v] of [['--w', size.width * k], ['--h', size.height * k], ['--bezel', b.bezel], ['--rim-w', b.rim], ['--round', b.round]]) r.style.setProperty(n, `${v.toFixed(2)}px`)
+  r.className = `${isTv ? 'tv' : ''} ${isWide ? 'wide' : ''}`
+}
+let fitted = 1, color = '#ff3b30'
+const setZoom = z => { zoom = Math.min(4, Math.max(.4, z)); fit() }
+$('zout').onclick = () => setZoom(zoom / 1.25); $('zin').onclick = () => setZoom(zoom * 1.25)
+$('zfit').onclick = () => setZoom(1); $('zone').onclick = () => setZoom(1 / devicePixelRatio / fitted)
+new ResizeObserver(fit).observe($('stage'))
+
+async function play(id) {
+  const mine = ++session
+  while (mine === session) {
+    let reader, decoder, isBroken = false
+    try {
+      const r = await fetch(`/stream?k=${k}&serial=${encodeURIComponent(id)}`)
+      if (!r.ok) throw new Error((await r.json()).error)
+      if (mine !== session) { r.body.cancel().catch(() => {}); break }
+      const [w, h] = r.headers.get('x-size').split('x').map(Number)
+      size = { width: w, height: h }; fit()
+      decoder = new VideoDecoder({
+        output(frame) {
+          if (mine === session && !isDrawing) {
+            const c = $('screen')
+            if (c.width !== frame.displayWidth || c.height !== frame.displayHeight) { c.width = frame.displayWidth; c.height = frame.displayHeight }
+            screen2d.drawImage(frame, 0, 0)
+            if (!isLive) { isLive = true; paint() }
+          }
+          frame.close()
+        },
+        error() { isBroken = true; reader?.cancel().catch(() => {}) },
+      })
+      reader = r.body.getReader()
+      let held = new Uint8Array(0), count = 0
+      for (;;) {
+        const { value, done } = await reader.read()
+        if (done || isBroken || mine !== session) { reader.cancel().catch(() => {}); break }
+        const all = new Uint8Array(held.length + value.length); all.set(held); all.set(value, held.length); held = all
+        while (held.length >= 5) {
+          const size = new DataView(held.buffer, held.byteOffset).getUint32(0)
+          if (held.length < 5 + size) break
+          const isKey = held[4] === 1, data = held.slice(5, 5 + size)
+          held = held.slice(5 + size)
+          if (isKey && decoder.state === 'unconfigured') {
+            const hex = [...data.slice(5, 8)].map(b => b.toString(16).padStart(2, '0')).join('')
+            decoder.configure({ codec: `avc1.${hex}`, optimizeForLatency: true })
+          }
+          if (decoder.state === 'configured') decoder.decode(new EncodedVideoChunk({ type: isKey ? 'key' : 'delta', timestamp: count++ * 1000, data }))
+        }
+      }
+    } catch (e) {
+      if (mine === session && !isBroken) { say(e.message); await new Promise(r => setTimeout(r, 1500)) }
+    }
+    if (decoder && decoder.state !== 'closed') decoder.close()
+    if (mine === session) await new Promise(r => setTimeout(r, 150))
+  }
+}
+const nameOf = d => (d.isEmulator ? pretty(d.name) : d.name) + (d.state === 'device' ? '' : d.state === 'unauthorized' ? ' · chưa cho phép gỡ lỗi' : ' · chưa sẵn sàng')
+// tv_api36 thành TV API 36, Pixel_9_Pro giữ nguyên chữ.
+const pretty = name => name.replaceAll('_', ' ').replace(/\bapi ?(\d+)/i, 'API $1').replace(/\btv\b/i, 'TV').replace(/^./, c => c.toUpperCase())
+const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n }
+const icon = name => { const t = document.createElement('template'); t.innerHTML = ICON[name]; return t.content.firstChild }
+
+// Vẽ lại phần quanh màn hình theo trạng thái: đang xem, đang nối, hoặc chưa có máy.
+function paint() {
+  const d = devices.find(x => x.serial === serial)
+  $('name').textContent = d ? nameOf(d) : booting ? pretty(booting) : 'Chọn thiết bị'
+  $('version').textContent = d?.version ? `Android ${d.version}` : ''
+  $('remote').hidden = !d || !isTv
+  document.querySelector('.nav').hidden = isTv
+  $('rotate').hidden = isTv || !serial?.startsWith('emulator-')
+  $('tools').style.visibility = d ? 'visible' : 'hidden'
+  document.querySelectorAll('.side').forEach(b => { b.disabled = !d })
+  $('glass').className = isLive ? 'live' : ''
+  $('idle').hidden = isLive
+  const key = JSON.stringify([serial, booting, avds, isLive])
+  if (isLive || $('idle').dataset.key === key) return
+  $('idle').dataset.key = key
+  if (serial || booting) {
+    const box = [el('div', { className: 'spin' })]
+    if (booting) box.push(el('h1', { textContent: pretty(booting) }), el('p', { textContent: 'Đang khởi động, có thể mất tới một phút.', style: 'margin-bottom:auto' }))
+    return $('idle').replaceChildren(...box)
+  }
+  const tile = el('i'); tile.append(icon('phone'))
+  const more = el('button', { id: 'more', title: 'Chọn thiết bị khác' }); more.append(icon('chev')); more.onclick = e => { e.stopPropagation(); menu(true) }
+  const start = el('button', { id: 'start', textContent: avds.length ? `Khởi động ${pretty(avds[0])}` : 'Cài điện thoại ảo' })
+  start.onclick = e => { e.stopPropagation(); avds.length ? boot(avds[0]) : openSetup('phone') }
+  $('idle').replaceChildren(tile, el('h1', { textContent: avds.length ? pretty(avds[0]) : 'Chưa có thiết bị' }),
+    el('p', { textContent: avds.length ? 'Claude có thể xem và điều khiển máy ảo này.' : 'Cài trình giả lập chính thức của Google ngay tại đây, hoặc cắm điện thoại đã bật gỡ lỗi USB.' }),
+    el('div', { className: 'go' }, start, more))
+}
+function started(avd) {
+  booting = avd; paint(); setTimeout(() => { if (booting === avd) { booting = null; paint(); say('Máy ảo khởi động quá lâu, hãy thử lại.') } }, 180000)
+}
+async function boot(avd) {
+  menu(false)
+  if (serial) say(`${pretty(avd)} đang khởi động. Lát nữa chọn nó ở góc trên bên trái.`)
+  else started(avd)
+  try { await call('boot', { avd }) } catch (e) { booting = null; paint(); say(e.message) }
+}
+function menu(isOpen) {
+  $('menu').hidden = !isOpen; $('picker').setAttribute('aria-expanded', isOpen)
+  if (!isOpen) return
+  const row = (kind, title, note, isOn, act, isOff) => {
+    const text = el('div', {}, title, el('small', { textContent: note }))
+    const b = el('button', { disabled: !!isOff }, icon(kind), text); b.setAttribute('role', 'menuitem')
+    if (isOn) b.append(icon('check'))
+    b.onclick = act; return b
+  }
+  const rows = []
+  if (devices.length) rows.push(el('p', { textContent: 'Đang kết nối' }), ...devices.map(d => row(d.isTv ? 'tv' : 'phone', nameOf(d),
+    [d.version && `Android ${d.version}`, d.isEmulator ? 'Máy ảo' : 'Máy thật'].filter(Boolean).join(' · '), d.serial === serial, () => { menu(false); choose(d.serial).catch(e => say(e.message)) }, d.state !== 'device')))
+  if (avds.length) rows.push(el('p', { textContent: 'Máy ảo đang tắt' }), ...avds.map(a => row(/tv/i.test(a) ? 'tv' : 'phone', pretty(a), 'Bấm để khởi động', false, () => boot(a))))
+  rows.push(el('p', { textContent: 'Tạo máy ảo mới' }), row('phone', 'Điện thoại', 'Android 16', false, () => { menu(false); openSetup('phone') }), row('tv', 'TV', 'Android TV 16', false, () => { menu(false); openSetup('tv') }))
+  $('menu').replaceChildren(...rows)
+}
+$('picker').onclick = e => { e.stopPropagation(); menu($('menu').hidden) }
+document.addEventListener('pointerdown', e => { if (!$('menu').contains(e.target) && !$('picker').contains(e.target)) menu(false) })
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('menu').hidden) { menu(false); $('picker').focus(); e.stopPropagation() } }, true)
+
+// Hộp cài đặt: xem trước, đồng ý điều khoản, rồi theo dõi tiến độ.
+let job = null, seenJob = null
+const amount = n => n >= 1e9 ? `${(n / 1e9).toFixed(1).replace('.', ',')} GB` : `${Math.round(n / 1e6)} MB`
+const KIND = { phone: 'điện thoại ảo', tv: 'TV ảo' }
+const button = (text, act, isMain) => { const b = el('button', { textContent: text, className: isMain ? 'main' : '' }); b.onclick = act; return b }
+const isWorking = j => !!j && ['download', 'check', 'unpack', 'create'].includes(j.phase)
+const card = (...kids) => { $('setup').replaceChildren(...kids); if (!$('setup').open) $('setup').showModal() }
+const actions = (...kids) => el('div', { className: 'act' }, ...kids)
+async function openSetup(kind) {
+  if (isWorking(job)) return showJob()
+  const title = el('h2', { textContent: `Cài ${KIND[kind]}` }), close = () => $('setup').close()
+  card(title, el('p', { textContent: 'Đang xem máy còn thiếu gì…' }), actions(button('Đóng', close)))
+  try {
+    const plan = await call('setup', { kind })
+    if (!$('setup').open) return
+    const isShort = plan.items.length > 0 && plan.free < plan.need
+    const go = button(plan.licenses.length ? 'Đồng ý và cài' : 'Tạo máy ảo', async () => {
+      go.disabled = true
+      try { job = await call('install', { kind, licenses: plan.licenses.map(l => l.id) }); seenJob = job.id; showJob() } catch (e) { note.textContent = e.message; go.disabled = false }
+    }, true)
+    go.disabled = isShort
+    const note = el('p', { textContent: isShort ? `Ổ đĩa còn ${amount(plan.free)}, cần khoảng ${amount(plan.need)}. Hãy dọn bớt rồi thử lại.`
+      : plan.items.length ? `Tải ${amount(plan.total)} từ Google, lưu vào ${plan.sdk}. Cần trống khoảng ${amount(plan.need)}.` : 'Máy đã có đủ các gói, không cần tải thêm.' })
+    const parts = [title, note]
+    if (plan.items.length) parts.push(el('ul', {}, ...plan.items.map(i => el('li', {}, el('span', { textContent: i.name }), el('span', { textContent: amount(i.size) })))))
+    if (plan.licenses.length) {
+      parts.push(el('p', { textContent: 'Bấm “Đồng ý và cài” nghĩa là bạn chấp nhận điều khoản của Google cho các gói này.' }),
+        ...plan.licenses.map(l => el('details', {}, el('summary', { textContent: `Đọc điều khoản: ${l.id}` }), el('pre', { textContent: l.text, tabIndex: 0 }))))
+    }
+    card(...parts, actions(button('Để sau', close), go))
+  } catch (e) { if ($('setup').open) card(title, el('p', { textContent: e.message }), actions(button('Đóng', close), button('Thử lại', () => openSetup(kind), true))) }
+}
+function showJob() {
+  const title = el('h2', { textContent: `Cài ${KIND[job.kind]}` })
+  if (job.phase === 'failed') return card(title, el('p', { textContent: job.error }), actions(button('Đóng', () => $('setup').close()), button('Thử lại', () => openSetup(job.kind), true)))
+  const part = job.phase === 'download' ? job.done / (job.total || 1) : 1
+  const text = { download: `Đang tải · ${amount(job.done)} / ${amount(job.total)}`, check: 'Đang kiểm tra tệp tải về…', unpack: 'Đang giải nén…', create: 'Đang tạo máy ảo…' }[job.phase] ?? ''
+  // Hộp tiến độ dựng một lần rồi chỉ sửa chữ, để nút không bị thay lúc đang bấm.
+  if (!$('setup').open || !$('fill')) {
+    const bar = el('div', { className: 'bar', id: 'bar' }, el('i', { id: 'fill' })); bar.setAttribute('role', 'progressbar'); bar.setAttribute('aria-label', 'Tiến độ')
+    card(title, el('p', { id: 'step' }), bar, el('p', { id: 'phase' }),
+      actions(button('Huỷ', () => call('cancel').catch(e => say(e.message))), button('Ẩn, tải tiếp ở nền', () => { $('setup').close(); say('Vẫn đang cài. Mở lại ở menu thiết bị để xem tiến độ.') })))
+  }
+  $('step').textContent = job.step ? `Bước ${job.step}/${job.steps}: ${job.name}` : 'Đang chuẩn bị…'
+  $('phase').textContent = text; $('fill').style.width = `${(part * 100).toFixed(1)}%`; $('bar').setAttribute('aria-valuenow', Math.round(part * 100))
+}
+function follow(next) {
+  const before = job; job = next
+  if (!job) return
+  if (isWorking(job)) { if ($('setup').open && seenJob === job.id && before && (before.phase !== job.phase || before.done !== job.done || before.step !== job.step)) showJob(); return }
+  if (!isWorking(before) || before.id !== job.id) return
+  if (job.phase === 'failed') { showJob(); return }
+  $('setup').close()
+  if (job.phase === 'cancelled') say('Đã huỷ. Phần đã tải được giữ lại để lần sau tải tiếp.')
+  else if (serial) say(`${pretty(job.avd)} đang khởi động. Lát nữa chọn nó ở góc trên bên trái.`)
+  else started(job.avd)
+}
+setInterval(() => { if (isWorking(job)) call('job').then(r => follow(r.job)).catch(() => {}) }, 700)
+
+async function choose(id) {
+  const d = devices.find(x => x.serial === id)
+  serial = id; booting = null; isLive = false; isTv = !!d?.isTv; zoom = 1; draw(false); say('')
+  if (isTv) size = { width: 1920, height: 1080 }
+  paint(); fit(); play(id)
+  const info = await call('info', { serial: id })
+  if (serial !== id) return
+  isTv = info.isTv; $('record').setAttribute('aria-pressed', info.isRecording)
+  paint(); fit(); $('device').focus({ preventScroll: true })
+}
+async function refresh() {
+  try {
+    const now = await call('state'); ({ devices, avds } = now); follow(now.job)
+    if (isWorking(job)) seenJob = job.id
+    if (serial && !devices.some(d => d.serial === serial && d.state === 'device')) {
+      serial = null; session++; isLive = false; isTv = false; size = { width: 1080, height: 2400 }; draw(false); fit(); say('Thiết bị đã ngắt kết nối.')
+    }
+    // Chỉ tự mở máy ảo; điện thoại thật phải do người dùng bấm chọn.
+    const first = devices.find(d => d.isEmulator && d.state === 'device' && d.version)
+    if (!serial && first) await choose(first.serial)
+    paint()
+  } catch (e) { say(e.message) }
+}
+fit(); setInterval(refresh, 4000); refresh()
+
+const at = e => { const b = $('screen').getBoundingClientRect(); return { x: (e.clientX - b.left) / b.width, y: (e.clientY - b.top) / b.height } }
+let isDown = false
+$('screen').onpointerdown = e => {
+  if (e.button) return
+  isDown = true; $('screen').setPointerCapture(e.pointerId); $('device').focus()
+  const p = at(e)
+  if (isDrawing) { ink.beginPath(); ink.moveTo(p.x * $('ink').width, p.y * $('ink').height); ink.lineTo(p.x * $('ink').width + .1, p.y * $('ink').height); ink.stroke(); $('save').hidden = false } else send({ type: 'down', ...p })
+}
+$('screen').onpointermove = e => {
+  if (!isDown) return
+  const p = at(e)
+  if (isDrawing) { ink.lineTo(p.x * $('ink').width, p.y * $('ink').height); ink.stroke() } else send({ type: 'move', ...p })
+}
+$('screen').onpointerup = $('screen').onpointercancel = e => { if (!isDown) return; isDown = false; if (!isDrawing) send({ type: 'up', ...at(e) }) }
+const names = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Backspace: 'backspace', Delete: 'delete', Tab: 'tab', Escape: 'back' }
+$('device').onkeydown = e => {
+  if (e.metaKey || e.ctrlKey || isDrawing) return
+  const key = e.key === 'Enter' ? (isTv ? 'center' : 'enter') : names[e.key]
+  if (key) { send({ type: 'key', key }); flash(key) }
+  else if (/^[\x20-\x7e]$/.test(e.key)) send({ type: 'text', text: e.key })
+  else return
+  e.preventDefault()
+}
+document.querySelectorAll('[data-key]').forEach(b => { b.onclick = () => send({ type: 'key', key: b.dataset.key }) })
+// Gõ phím mũi tên thì nút tương ứng trên remote cũng nháy.
+const flash = key => { const b = $('remote').querySelector(`[data-key=${key}]`); if (b) { b.classList.add('hit'); setTimeout(() => b.classList.remove('hit'), 130) } }
+// Đổi màu chỉ áp dụng cho nét sau; màu đã chọn giữ cho lần ghi chú tiếp theo.
+document.querySelectorAll('[data-color]').forEach(b => { b.onclick = () => {
+  color = ink.strokeStyle = b.dataset.color
+  document.querySelectorAll('[data-color]').forEach(o => o.setAttribute('aria-checked', o === b))
+} })
+function draw(on) {
+  isDrawing = on; $('colors').hidden = !on; $('draw').setAttribute('aria-pressed', on); $('save').hidden = true
+  $('ink').width = $('screen').width; $('ink').height = $('screen').height
+  ink.strokeStyle = color; ink.lineWidth = Math.max(4, $('ink').width / 250); ink.lineCap = ink.lineJoin = 'round'
+}
+$('draw').onclick = () => { draw(!isDrawing); say(isDrawing ? 'Hình đang dừng. Kéo trên màn hình để vẽ.' : '', true); if (!isDrawing) play(serial) }
+$('save').onclick = attempt(async () => {
+  const c = document.createElement('canvas'); c.width = $('screen').width; c.height = $('screen').height
+  const g = c.getContext('2d'); g.drawImage($('screen'), 0, 0); g.drawImage($('ink'), 0, 0)
+  await call('note', { png: c.toDataURL('image/png').split(',')[1] })
+  draw(false); play(serial)
+  say('Đã chép ảnh. Bấm ⌘V trong ô chat để dán.')
+})
+$('shot').onclick = attempt(async () => say(`Đã lưu: ${(await call('shot', { serial })).path}`))
+$('rotate').onclick = attempt(() => call('rotate', { serial }))
+$('record').onclick = attempt(async () => {
+  const r = await call('record', { serial })
+  $('record').setAttribute('aria-pressed', r.isRecording); say(r.isRecording ? 'Đang quay, tối đa 3 phút. Bấm lại để dừng.' : `Đã lưu: ${r.path}`)
+})
+</script></body></html>

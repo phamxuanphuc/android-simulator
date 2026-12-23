@@ -1,0 +1,74 @@
+# Android Simulator for Claude Code
+
+See and control an Android emulator, Android TV or phone right inside the Claude desktop app, in the Browser pane beside your chat. The screen is streamed as H.264 video, so it stays smooth.
+
+The on-screen interface is in Vietnamese.
+
+## What it does
+
+- Live screen with touch, drag and keyboard input
+- A TV remote next to the screen when the device runs Android TV
+- Back, Home, Recents, volume, power and rotate (emulators) for phones
+- Screenshots and screen recordings, saved to your Desktop
+- Notes: draw on the screen in six colours and copy the picture, ready to paste into the chat
+- Starts your Android virtual devices without opening a separate window
+- No emulator yet? It installs Google's official one and creates a phone or TV for you. Android Studio and Java are not needed
+
+## Requirements
+
+- macOS and the Claude desktop app
+- Node.js 20 or newer on your `PATH`
+- For the emulator: 6 to 9 GB of free disk space. An Android SDK you already have is used, found through `ANDROID_HOME`, `ANDROID_SDK_ROOT` or `~/Library/Android/sdk`
+
+For a real phone, turn on USB or wireless debugging and accept the prompt on the phone.
+
+## Install
+
+At the prompt of a terminal session:
+
+```
+/plugin install android-simulator --marketplace phamxuanphuc/android-simulator
+```
+
+From a shell:
+
+```bash
+claude plugin install android-simulator --marketplace phamxuanphuc/android-simulator
+```
+
+In the desktop app: click + next to the prompt box, then Plugins, Add marketplace with `phamxuanphuc/android-simulator`, then Add plugin.
+
+## Use
+
+Type `/android-sim` and open the address it prints, or ask Claude to open the Android simulator.
+
+A running emulator is opened by itself. A real phone is opened only after you pick it from the device menu.
+
+### Installing the emulator
+
+With no virtual device, the page offers to install one; the device menu always has "Tạo máy ảo mới" (create a new virtual device). Before anything is downloaded you see each package, its size, the folder it goes to and Google's licence terms, and nothing starts until you press "Đồng ý và cài" (agree and install). A phone needs up to 2.3 GB of downloads, a TV up to 1.4 GB; packages you already have are skipped and never overwritten. An interrupted download continues where it stopped.
+
+## Privacy and security
+
+- The viewer is a small web server on your own computer. It listens on `127.0.0.1` only, and every request needs a random key that changes each time the server starts.
+- The plugin collects no data. The only outside address it contacts is Google's Android repository, `dl.google.com`, when you open the install dialog or install an emulator.
+- It runs `adb` and `emulator` from your Android SDK. Anyone who has the viewer's full address on your computer can control the selected device, so do not share it.
+- The server stops by itself after 10 minutes with nobody watching.
+
+### Everything it runs
+
+- `node server/server.mjs`, in the background, when you type `/android-sim` or Claude calls the plugin's `open` tool. Its address and log are kept in the plugin's own data folder.
+- `adb` on the device you are viewing: `screenrecord` for the live picture and recordings, `screencap` for screenshots, `input` for touch and keys, `getprop`, `pm list features` and `dumpsys window displays` to learn its version, type and screen size, `pull` and `rm` for its own recording file, and `emu` to name or rotate an emulator. `adb devices` lists what is connected, and connected devices are asked their version and type for the device menu.
+- `emulator -list-avds`, and `emulator -avd <name> -no-window` when you press Start.
+- `osascript`, only to put a note's picture on the clipboard. The temporary file is deleted right after.
+
+- For an emulator install only: the packages are downloaded from `dl.google.com` over HTTPS, checked against the SHA-1 in Google's package list, unpacked with macOS's `ditto` into your Android SDK folder, and a virtual device is written to `~/.android/avd`.
+
+The plugin has no package dependencies.
+
+## Tests
+
+```bash
+claude plugin test .
+node --test server/h264.check.mjs server/setup.check.mjs
+```
