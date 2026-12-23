@@ -45,6 +45,39 @@ Google makes no emulator for Windows or Linux on ARM; real devices still work th
 
 For a real phone or TV, turn on USB or wireless debugging in its developer options.
 
+## Copy a prompt
+
+Paste one of these into Claude Code.
+
+**Install**
+
+```text
+Install the Claude Code plugin "android-simulator" from the GitHub marketplace phamxuanphuc/android-simulator for me.
+1. Check that Node.js 20 or newer is installed. If it is not, tell me how to install it and stop.
+2. Run: claude plugin marketplace add phamxuanphuc/android-simulator
+3. Run: claude plugin install android-simulator@android-simulator
+4. If the claude command is not available, show me how to add it in the app instead: + next to the prompt box, Plugins, Add marketplace.
+5. When it is done, remind me to open a new session and type /android-sim.
+```
+
+```text
+Cài giúp tôi plugin Claude Code "android-simulator" từ kho GitHub phamxuanphuc/android-simulator.
+1. Kiểm tra máy đã có Node.js 20 trở lên chưa. Nếu chưa, chỉ tôi cách cài rồi dừng lại.
+2. Chạy: claude plugin marketplace add phamxuanphuc/android-simulator
+3. Chạy: claude plugin install android-simulator@android-simulator
+4. Nếu không có lệnh claude, chỉ tôi cách thêm trong app: bấm + cạnh ô chat, Plugins, Add marketplace.
+5. Xong thì nhắc tôi mở phiên mới và gõ /android-sim.
+```
+
+**Use** (in a new session)
+
+| English | Tiếng Việt |
+|---|---|
+| Open the Android simulator in the Browser pane. | Mở trình mô phỏng Android trong khung trình duyệt giúp tôi. |
+| Build my app, install it on the running emulator, open it and check the first screen. | Build app của tôi, cài lên máy ảo đang chạy, mở lên và kiểm tra màn đầu tiên. |
+| Walk through my TV app using only the remote keys and tell me where the focus gets lost. | Dùng app TV của tôi chỉ bằng phím remote và cho biết chỗ nào bị mất focus. |
+| Fix what I marked in this picture. *(paste a note)* | Sửa chỗ tôi khoanh trong ảnh này. *(dán ảnh ghi chú)* |
+
 ## Install
 
 At the prompt of a terminal session:
