@@ -1,10 +1,12 @@
 # Android Simulator for Claude Code
 
+**English** · [Tiếng Việt](README.vi.md)
+
 See and control an Android emulator, Android TV or phone right inside the Claude desktop app, in the Browser pane beside your chat. The screen is streamed as H.264 video, so it stays smooth.
 
 ![An Android TV emulator in the viewer, with the on-screen remote beside it](docs/tv.jpg)
 
-The on-screen interface is in Vietnamese.
+The on-screen interface is in Vietnamese; this guide gives the English meaning of each button you need.
 
 ## What it does
 
@@ -60,23 +62,25 @@ Install the Claude Code plugin "android-simulator" from the GitHub marketplace p
 5. When it is done, remind me to open a new session and type /android-sim.
 ```
 
-```text
-Cài giúp tôi plugin Claude Code "android-simulator" từ kho GitHub phamxuanphuc/android-simulator.
-1. Kiểm tra máy đã có Node.js 20 trở lên chưa. Nếu chưa, chỉ tôi cách cài rồi dừng lại.
-2. Chạy: claude plugin marketplace add phamxuanphuc/android-simulator
-3. Chạy: claude plugin install android-simulator@android-simulator
-4. Nếu không có lệnh claude, chỉ tôi cách thêm trong app: bấm + cạnh ô chat, Plugins, Add marketplace.
-5. Xong thì nhắc tôi mở phiên mới và gõ /android-sim.
-```
-
 **Use** (in a new session)
 
-| English | Tiếng Việt |
-|---|---|
-| Open the Android simulator in the Browser pane. | Mở trình mô phỏng Android trong khung trình duyệt giúp tôi. |
-| Build my app, install it on the running emulator, open it and check the first screen. | Build app của tôi, cài lên máy ảo đang chạy, mở lên và kiểm tra màn đầu tiên. |
-| Walk through my TV app using only the remote keys and tell me where the focus gets lost. | Dùng app TV của tôi chỉ bằng phím remote và cho biết chỗ nào bị mất focus. |
-| Fix what I marked in this picture. *(paste a note)* | Sửa chỗ tôi khoanh trong ảnh này. *(dán ảnh ghi chú)* |
+```text
+Open the Android simulator in the Browser pane.
+```
+
+```text
+Build my app, install it on the running emulator, open it and check the first screen.
+```
+
+```text
+Walk through my TV app using only the remote keys and tell me where the focus gets lost.
+```
+
+Paste a note's picture into the chat, then add:
+
+```text
+Fix what I marked in this picture.
+```
 
 ## Install
 
@@ -128,7 +132,6 @@ With no virtual device, the page offers to install one; the device menu always h
 - `emulator -list-avds`, and `emulator -avd <name> -no-window` when you press Start; on Windows and Linux `emulator -accel-check` runs first.
 - To put a note's picture on the clipboard: `osascript` on macOS, PowerShell on Windows, `wl-copy` or `xclip` on Linux. The temporary file is deleted right after. Without a clipboard tool on Linux, the picture is saved to your Desktop.
 - To find your Desktop folder: PowerShell on Windows, `xdg-user-dir` on Linux.
-
 - For an emulator install only: the packages are downloaded from `dl.google.com` over HTTPS, checked against the SHA-1 in Google's package list, unpacked with the system's `ditto` (macOS), `tar` (Windows) or `unzip` (Linux) into your Android SDK folder, and a virtual device is written to `.android/avd` in your home folder.
 
 The plugin has no package dependencies.
