@@ -136,7 +136,7 @@ function fit() {
   const { width: aw, height: ah } = $('stage').getBoundingClientRect()
   const isWide = size.width > size.height, short = Math.min(size.width, size.height)
   // Viền tính theo cạnh ngắn để máy nhỏ hay to đều cân.
-  const solve = k => { const s = short * k; return { bezel: isTv ? Math.max(5, s * .014) : Math.max(8, s * .036), rim: isTv ? 2 : Math.max(3, s * .012), round: isTv ? Math.max(8, s * .022) : s * .15 } }
+  const solve = k => { const s = short * k; return { bezel: isTv ? Math.max(5, s * .014) : Math.max(8, s * .036), rim: isTv ? 2 : Math.max(3, s * .012), round: isTv ? Math.max(8, s * .022) : s * .1 } }
   const pad = 44 + (isTv ? 14 : 12)
   let k = Math.min((aw - pad) / size.width, (ah - pad) / size.height)
   for (let i = 0; i < 4; i++) { const b = solve(k), e = 2 * (b.bezel + b.rim); k = Math.max(.05, Math.min((aw - pad - e) / size.width, (ah - pad - e) / size.height)) }
@@ -161,16 +161,17 @@ async function play(id) {
       if (mine !== session) { r.body.cancel().catch(() => {}); break }
       const [w, h] = r.headers.get('x-size').split('x').map(Number)
       size = { width: w, height: h }; fit()
+      const show = (picture, width, height) => {
+        if (mine === session && !isDrawing) {
+          const c = $('screen')
+          if (c.width !== width || c.height !== height) { c.width = width; c.height = height }
+          screen2d.drawImage(picture, 0, 0)
+          if (!isLive) { isLive = true; paint() }
+        }
+        picture.close()
+      }
       decoder = new VideoDecoder({
-        output(frame) {
-          if (mine === session && !isDrawing) {
-            const c = $('screen')
-            if (c.width !== frame.displayWidth || c.height !== frame.displayHeight) { c.width = frame.displayWidth; c.height = frame.displayHeight }
-            screen2d.drawImage(frame, 0, 0)
-            if (!isLive) { isLive = true; paint() }
-          }
-          frame.close()
-        },
+        output(frame) { show(frame, frame.displayWidth, frame.displayHeight) },
         error() { isBroken = true; reader?.cancel().catch(() => {}) },
       })
       reader = r.body.getReader()
@@ -182,8 +183,10 @@ async function play(id) {
         while (held.length >= 5) {
           const size = new DataView(held.buffer, held.byteOffset).getUint32(0)
           if (held.length < 5 + size) break
-          const isKey = held[4] === 1, data = held.slice(5, 5 + size)
+          const kind = held[4], isKey = kind === 1, data = held.slice(5, 5 + size)
           held = held.slice(5 + size)
+          // Máy không mã hoá được video thì gửi từng ảnh PNG.
+          if (kind === 2) { const p = await createImageBitmap(new Blob([data], { type: 'image/png' })); show(p, p.width, p.height); continue }
           if (isKey && decoder.state === 'unconfigured') {
             const hex = [...data.slice(5, 8)].map(b => b.toString(16).padStart(2, '0')).join('')
             decoder.configure({ codec: `avc1.${hex}`, optimizeForLatency: true })

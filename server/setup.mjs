@@ -11,9 +11,9 @@ import { unpacker } from './platform.mjs'
 
 const GOOGLE = 'https://dl.google.com/android/repository/'
 const KINDS = {
-  phone: { tag: 'google_apis', display: 'Google APIs', avd: 'Phone_API_36', name: 'Android 16 cho điện thoại', width: 1080, height: 2400, density: 420 },
+  phone: { api: 36, tag: 'google_apis', display: 'Google APIs', avd: 'Phone_API_36', name: 'Android 16 cho điện thoại', width: 1080, height: 2400, density: 420 },
   adb: { isToolOnly: true },
-  tv: { tag: 'android-tv', display: 'Android TV', avd: 'TV_API_36', name: 'Android 16 cho TV', width: 1920, height: 1080, density: 320 },
+  tv: { api: 36, isTv: true, tag: 'android-tv', display: 'Android TV', avd: 'TV_API_36', name: 'Android 16 cho TV', width: 1920, height: 1080, density: 320 },
 }
 const unescape = text => text.replace(/&(lt|gt|quot|apos|amp);/g, (_, n) => ({ lt: '<', gt: '>', quot: '"', apos: "'", amp: '&' })[n])
 
@@ -35,21 +35,21 @@ export function findPackage(xml, path, { os, arch }) {
   throw new Error('Google không còn cung cấp gói cần thiết.')
 }
 
-export function createSetup({ sdk, avdHome, base = GOOGLE, host, retryMs = 2000 }) {
+export function createSetup({ sdk, avdHome, base = GOOGLE, host, retryMs = 2000, kinds = KINDS }) {
   let job = null
   let control = null
 
   const parts = kind => {
     const tools = { name: 'Công cụ kết nối (adb)', path: 'platform-tools', dir: 'platform-tools', proof: `adb${host.suffix}`, list: '' }
     if (kind.isToolOnly) return [tools]
-    const image = `system-images/android-36/${kind.tag}/${host.abi}`
+    const image = `system-images/android-${kind.api}/${kind.tag}/${host.abi}`
     return [
       tools,
       { name: 'Trình giả lập', path: 'emulator', dir: 'emulator', proof: `emulator${host.suffix}`, list: '' },
-      { name: kind.name, path: image.replaceAll('/', ';'), dir: image, proof: 'system.img', list: `sys-img/${kind.tag}/` },
+      { name: kind.name, path: image.replaceAll('/', ';'), dir: image, proof: 'system.img', list: `sys-img/${kind.list ?? kind.tag}/` },
     ]
   }
-  const kindOf = id => { if (!Object.hasOwn(KINDS, id)) throw new Error('Không có loại máy này.'); return KINDS[id] }
+  const kindOf = id => { if (!Object.hasOwn(kinds, id)) throw new Error('Không có loại máy này.'); return kinds[id] }
 
   async function plan(id) {
     const kind = kindOf(id)
@@ -72,7 +72,7 @@ export function createSetup({ sdk, avdHome, base = GOOGLE, host, retryMs = 2000 
     while (!existsSync(at)) at = dirname(at)
     const { bavail, bsize } = await statfs(at)
     const total = missing.reduce((sum, p) => sum + p.size, 0)
-    return { missing, total, free: bavail * bsize, need: total * 3 + (KINDS[id].isToolOnly ? 0 : 2e9) }
+    return { missing, total, free: bavail * bsize, need: total * 3 + (kind.isToolOnly ? 0 : 2e9) }
   }
 
   async function download(part, file, signal) {
@@ -133,19 +133,19 @@ export function createSetup({ sdk, avdHome, base = GOOGLE, host, retryMs = 2000 
     let name = kind.avd
     for (let i = 2; taken.has(`${name}.avd`.toLowerCase()) || taken.has(`${name}.ini`.toLowerCase()); i++) name = `${kind.avd}_${i}`
     const dir = join(avdHome, `${name}.avd`)
-    const isTv = kind === KINDS.tv
+    const isTv = !!kind.isTv
     const ini = pairs => Object.entries(pairs).map(([k, v]) => `${k}=${v}\n`).join('')
     await mkdir(dir)
     await writeFile(join(dir, 'config.ini'), ini({
       'avd.ini.encoding': 'UTF-8', AvdId: name, 'avd.ini.displayname': name.replaceAll('_', ' '), 'PlayStore.enabled': 'no',
       'abi.type': host.abi, 'hw.cpu.arch': host.cpu, 'hw.cpu.ncore': 4, 'hw.ramSize': 2048, 'vm.heapSize': '256M',
-      'disk.dataPartition.size': '6G', 'image.sysdir.1': ['system-images', 'android-36', kind.tag, host.abi, ''].join(host.sep),
+      'disk.dataPartition.size': '6G', 'image.sysdir.1': ['system-images', `android-${kind.api}`, kind.tag, host.abi, ''].join(host.sep),
       'tag.id': kind.tag, 'tag.display': kind.display, 'hw.lcd.width': kind.width, 'hw.lcd.height': kind.height, 'hw.lcd.density': kind.density,
       'hw.initialOrientation': isTv ? 'landscape' : 'portrait', 'hw.gpu.enabled': 'yes', 'hw.gpu.mode': 'auto',
       'hw.keyboard': 'yes', 'hw.dPad': isTv ? 'yes' : 'no', 'hw.mainKeys': isTv ? 'yes' : 'no',
       'hw.accelerometer': isTv ? 'no' : 'yes', 'hw.audioInput': 'no', 'hw.camera.back': 'none', 'hw.camera.front': 'none',
     }))
-    await writeFile(join(avdHome, `${name}.ini`), ini({ 'avd.ini.encoding': 'UTF-8', path: dir, 'path.rel': ['avd', `${name}.avd`].join(host.sep), target: 'android-36' }))
+    await writeFile(join(avdHome, `${name}.ini`), ini({ 'avd.ini.encoding': 'UTF-8', path: dir, 'path.rel': ['avd', `${name}.avd`].join(host.sep), target: `android-${kind.api}` }))
     return name
   }
 

@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { existsSync } from 'node:fs'
 import { checkAcceleration, copyImage, describeHost, desktopFolder } from './platform.mjs'
 import { splitter } from './h264.mjs'
+import { createTouch } from './touch.mjs'
 import { createSetup } from './setup.mjs'
 import { createConnector, isWireless } from './connect.mjs'
 
@@ -48,15 +49,18 @@ const traits = new Map()
 async function describe(device) {
   if (device.state !== 'device') { traits.delete(device.serial); return device }
   if (!traits.has(device.serial)) {
-    const [version, features, avd] = await Promise.all([
+    const [version, features, usage, avd] = await Promise.all([
       adb(device.serial, 'shell', 'getprop ro.build.version.release').catch(() => ''),
       adb(device.serial, 'shell', 'pm list features').catch(() => ''),
+      adb(device.serial, 'shell', 'input 2>&1; true').catch(() => ''),
       device.isEmulator ? adb(device.serial, 'emu', 'avd', 'name').catch(() => '') : '',
     ])
     // Máy đang khởi động chưa trả lời đủ thì để lần sau hỏi lại.
     if (!version.trim() || !features.trim()) return device
     traits.set(device.serial, {
       version: version.trim(),
+      // Không đọc được thì coi như máy mới, vì đó là trường hợp thường gặp.
+      hasMotion: !usage.includes('swipe') || usage.includes('motionevent'),
       isTv: /android\.software\.leanback|android\.hardware\.type\.television/.test(features),
       ...(avd ? { avd: avd.split('\n')[0].trim(), name: avd.split('\n')[0].trim().replaceAll('_', ' ') } : {}),
     })
@@ -97,6 +101,7 @@ function shellFor(serial) {
     s.queue.push({ command, isMove })
     if (!s.isBusy) next()
   }
+  s.touch = createTouch({ push: s.push, hasMotion: () => traits.get(serial)?.hasMotion ?? true })
   child.stdout.on('data', data => {
     seen += data
     while (seen.includes('__done__')) { seen = seen.slice(seen.indexOf('__done__') + 8); next() }
@@ -119,14 +124,15 @@ function input(serial, event, size) {
     if (typeof event.text !== 'string' || !/^[\x20-\x7e]{1,500}$/.test(event.text)) throw new Error('Chỉ gõ được chữ không dấu.')
     return shell.push(`input text ${quote(event.text.replaceAll(' ', '%s'))}`)
   }
-  const action = { down: 'DOWN', move: 'MOVE', up: 'UP' }[event.type]
   const at = (part, full) => Math.round(Math.min(1, Math.max(0, Number(part))) * (full - 1))
   const x = at(event.x, size.width), y = at(event.y, size.height)
-  if (!action || !Number.isFinite(x) || !Number.isFinite(y)) throw new Error('Thao tác không hợp lệ.')
-  shell.push(`input motionevent ${action} ${x} ${y}`, event.type === 'move')
+  if (!['down', 'move', 'up'].includes(event.type) || !Number.isFinite(x) || !Number.isFinite(y)) throw new Error('Thao tác không hợp lệ.')
+  shell.touch(event.type, x, y, size)
 }
 
 const sizes = new Map()
+// Máy không mã hoá được video (thường là Android cũ); xem chúng bằng ảnh chụp liên tục.
+const noVideo = new Set()
 let viewers = 0
 let lastSeen = Date.now()
 
@@ -139,32 +145,58 @@ async function stream(request, response, serial) {
   response.writeHead(200, { 'content-type': 'application/octet-stream', 'cache-control': 'no-store', 'x-size': `${size.width}x${size.height}` })
   response.flushHeaders()
   response.socket?.setNoDelay(true)
-  const child = spawn(host.adb(), ['-s', serial, 'exec-out',
-    `screenrecord --output-format=h264 --size ${even(size.width)}x${even(size.height)} --bit-rate 8000000 --time-limit 180 -`],
-  { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true })
   viewers++
-  const split = splitter((data, isKey) => {
-    // Trang xem chậm thì đóng luồng để nó nối lại, thay vì dồn hình cũ.
-    if (response.writableLength > 8 << 20) return child.kill()
-    const head = Buffer.alloc(5)
-    head.writeUInt32BE(data.length, 0)
-    head[4] = isKey ? 1 : 0
-    response.write(Buffer.concat([head, data]))
-  }, serial.startsWith('emulator-') ? 25 : 60, () => child.kill())
-  child.stdout.on('data', split.push)
-  // Xoay màn hình đổi kích thước: đóng luồng để trang nối lại theo cỡ mới.
-  const watch = setInterval(async () => {
-    const now = await screenSize(serial).catch(() => null)
-    if (now && (now.width !== size.width || now.height !== size.height)) child.kill()
-  }, 2000)
-  let isOver = false
+  let isOver = false, stop = () => {}
   const end = () => {
     if (isOver) return
     isOver = true
     viewers--; lastSeen = Date.now()
-    clearInterval(watch); split.stop(); child.kill(); response.end()
+    clearInterval(watch); stop(); response.end()
   }
-  child.on('exit', end); child.on('error', end); response.on('close', end)
+  response.on('close', end)
+  // Xoay màn hình đổi kích thước: đóng luồng để trang nối lại theo cỡ mới.
+  const watch = setInterval(async () => {
+    const now = await screenSize(serial).catch(() => null)
+    if (now && (now.width !== size.width || now.height !== size.height)) end()
+  }, 2000)
+  const send = (data, kind) => {
+    const head = Buffer.alloc(5)
+    head.writeUInt32BE(data.length, 0)
+    head[4] = kind
+    return response.write(Buffer.concat([head, data]))
+  }
+  if (noVideo.has(serial)) return snapshots(serial, send, () => isOver, end)
+  let hasPicture = false
+  const child = spawn(host.adb(), ['-s', serial, 'exec-out',
+    `screenrecord --output-format=h264 --size ${even(size.width)}x${even(size.height)} --bit-rate 8000000 --time-limit 180 -`],
+  { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true })
+  const split = splitter((data, isKey) => {
+    // Trang xem chậm thì đóng luồng để nó nối lại, thay vì dồn hình cũ.
+    if (response.writableLength > 8 << 20) return child.kill()
+    hasPicture = true
+    send(data, isKey ? 1 : 0)
+  }, serial.startsWith('emulator-') ? 25 : 60, () => child.kill())
+  child.stdout.on('data', split.push)
+  stop = () => { split.stop(); child.kill() }
+  child.on('error', end)
+  child.on('exit', () => {
+    split.stop()
+    if (hasPicture || isOver) return end()
+    snapshots(serial, send, () => isOver, end)
+  })
+}
+
+// Kiểu gói 2 là một ảnh PNG trọn vẹn. Ảnh giống ảnh trước thì không gửi lại.
+async function snapshots(serial, send, isOver, end) {
+  let last = null
+  while (!isOver()) {
+    const started = Date.now()
+    const png = await run(host.adb(), ['-s', serial, 'exec-out', 'screencap', '-p'], { encoding: 'buffer' }).catch(() => null)
+    if (!png || png.length < 8 || png.readUInt32BE(0) !== 0x89504e47) return end()
+    noVideo.add(serial)
+    if (!isOver() && !last?.equals(png)) { last = png; if (!send(png, 2)) await new Promise(r => setTimeout(r, 200)) }
+    await new Promise(r => setTimeout(r, Math.max(20, 80 - (Date.now() - started))))
+  }
 }
 
 const recordings = new Map()
@@ -214,6 +246,8 @@ const actions = {
   async cancel() { setup.cancel(); return {} },
   async rotate({ serial }) {
     if (!serial?.startsWith('emulator-')) throw new Error('Chỉ xoay được máy ảo.')
+    // Máy ảo mới tạo thường tắt tự xoay, khi đó hình vẫn đứng dù máy đã nghiêng.
+    await adb(serial, 'shell', 'settings put system accelerometer_rotation 1')
     await adb(serial, 'emu', 'rotate')
     return {}
   },
@@ -226,6 +260,7 @@ const actions = {
   async record({ serial }) {
     const running = recordings.get(serial)
     if (!running) {
+      if (noVideo.has(serial)) throw new Error('Máy này không mã hoá được video nên không quay được. Bạn vẫn chụp ảnh được.')
       await known(serial)
       const file = `/sdcard/claude-${Date.now()}.mp4`
       const pid = (await adb(serial, 'shell', `nohup screenrecord --time-limit 180 ${file} >/dev/null 2>&1 & echo $!`)).trim()
