@@ -8,7 +8,10 @@ test('khởi động máy chủ một lần rồi dùng lại', async ($, on) =>
   on('tool.register', () => ({ value: { tool: 'mcp__android-simulator__open' } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('process.hookEnv', () => ({ value: { CLAUDE_PLUGIN_ROOT: '/mod', CLAUDE_PLUGIN_DATA: '/data' } }))
-  on('process.run', () => {
+  on('process.run', (_, e) => {
+    // Máy không có `node` trên PATH: phải thử tiếp chỗ cài quen thuộc.
+    if (e.argv[0] === 'node') return { deny: 'không có node' }
+    expect(e.argv.slice(1)).toEqual(['/mod/server/launch.mjs', '/data/server.json'])
     starts++; isUp = true
     return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })

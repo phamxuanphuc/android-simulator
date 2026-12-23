@@ -4,20 +4,21 @@ import { createServer } from 'node:http'
 import { spawn, execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { mkdtemp, readFile, writeFile, stat, unlink, rm } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { existsSync } from 'node:fs'
+import { checkAcceleration, copyImage, describeHost, desktopFolder } from './platform.mjs'
 import { splitter } from './h264.mjs'
 import { createSetup } from './setup.mjs'
 import { createConnector, isWireless } from './connect.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const SDK = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT || join(homedir(), 'Library/Android/sdk')
-const ADB = join(SDK, 'platform-tools/adb')
-const EMULATOR = join(SDK, 'emulator/emulator')
-const AVD_HOME = process.env.ANDROID_AVD_HOME || join(process.env.ANDROID_USER_HOME || join(homedir(), '.android'), 'avd')
-const setup = createSetup({ sdk: SDK, avdHome: AVD_HOME })
+const host = describeHost()
+const EMULATOR = host.emulator
+const setup = createSetup({ sdk: host.sdk, avdHome: host.avdHome, host })
+let desktop
+const onDesktop = async name => join(await (desktop ??= desktopFolder(host)), name)
 const infoFile = process.argv[2]
 const token = randomBytes(18).toString('hex')
 
@@ -26,17 +27,17 @@ const KEYS = {
   up: 19, down: 20, left: 21, right: 22, center: 23, enter: 66, backspace: 67, delete: 112, tab: 61,
 }
 const run = (file, args, options = {}) => new Promise((resolve, reject) =>
-  execFile(file, args, { timeout: 15000, maxBuffer: 64 << 20, ...options }, (error, stdout, stderr) =>
+  execFile(file, args, { timeout: 15000, maxBuffer: 64 << 20, windowsHide: true, ...options }, (error, stdout, stderr) =>
     error ? reject(new Error(String(stderr).trim() || error.message)) : resolve(stdout)))
-const adb = (serial, ...args) => run(ADB, ['-s', serial, ...args])
+const adb = (serial, ...args) => run(host.adb(), ['-s', serial, ...args])
 
-const connector = createConnector({ adb: (...args) => run(ADB, args), devices: () => devices() })
+const connector = createConnector({ adb: (...args) => run(host.adb(), args), devices: () => devices() })
 
 async function devices() {
-  if (!existsSync(ADB)) return []
-  const text = await run(ADB, ['devices', '-l'])
+  if (!existsSync(host.adb())) return []
+  const text = await run(host.adb(), ['devices', '-l'])
   return text.split('\n').slice(1).flatMap(line => {
-    const m = /^(\S+)\s+(device|offline|unauthorized)\b(.*)$/.exec(line.trim())
+    const m = /^(\S+)\s+(device|offline|unauthorized|no permissions)\b(.*)$/.exec(line.trim())
     if (!m) return []
     const isEmulator = m[1].startsWith('emulator-')
     return [{ serial: m[1], state: m[2], isEmulator, isWireless: isWireless(m[1]), name: (/model:(\S+)/.exec(m[3])?.[1] ?? m[1]).replaceAll('_', ' ') }]
@@ -83,7 +84,7 @@ const shells = new Map()
 function shellFor(serial) {
   let s = shells.get(serial)
   if (s) return s
-  const child = spawn(ADB, ['-s', serial, 'shell'], { stdio: ['pipe', 'pipe', 'ignore'] })
+  const child = spawn(host.adb(), ['-s', serial, 'shell'], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true })
   s = { queue: [], isBusy: false, child }
   let seen = ''
   const next = () => {
@@ -138,9 +139,9 @@ async function stream(request, response, serial) {
   response.writeHead(200, { 'content-type': 'application/octet-stream', 'cache-control': 'no-store', 'x-size': `${size.width}x${size.height}` })
   response.flushHeaders()
   response.socket?.setNoDelay(true)
-  const child = spawn(ADB, ['-s', serial, 'exec-out',
+  const child = spawn(host.adb(), ['-s', serial, 'exec-out',
     `screenrecord --output-format=h264 --size ${even(size.width)}x${even(size.height)} --bit-rate 8000000 --time-limit 180 -`],
-  { stdio: ['ignore', 'pipe', 'ignore'] })
+  { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true })
   viewers++
   const split = splitter((data, isKey) => {
     // Trang xem chậm thì đóng luồng để nó nối lại, thay vì dồn hình cũ.
@@ -191,7 +192,8 @@ const actions = {
   },
   async boot({ avd }) {
     if (!(await avds()).includes(avd)) throw new Error('Không có máy ảo này.')
-    const child = spawn(EMULATOR, ['-avd', avd, '-no-window'], { detached: true, stdio: 'ignore', env: { ...process.env, ANDROID_SDK_ROOT: SDK, ANDROID_AVD_HOME: AVD_HOME } })
+    await checkAcceleration(host)
+    const child = spawn(EMULATOR, ['-avd', avd, '-no-window'], { detached: true, windowsHide: true, stdio: 'ignore', env: { ...process.env, ANDROID_SDK_ROOT: host.sdk, ANDROID_AVD_HOME: host.avdHome } })
     child.on('error', () => {})
     child.unref()
     return {}
@@ -199,7 +201,7 @@ const actions = {
   // Xem trước dung lượng và điều khoản; chỉ `install` mới tải, sau khi người dùng đồng ý.
   // Kết nối máy thật: chỉ chạy khi người dùng mở hộp kết nối và bấm nút.
   async nearby() {
-    if (!existsSync(ADB)) return { isMissing: true, devices: [], found: [] }
+    if (!existsSync(host.adb())) return { isMissing: true, devices: [], found: [] }
     const now = await connector.nearby()
     return { ...now, devices: await Promise.all(now.devices.map(describe)) }
   },
@@ -216,8 +218,8 @@ const actions = {
     return {}
   },
   async shot({ serial }) {
-    const png = await run(ADB, ['-s', await known(serial), 'exec-out', 'screencap', '-p'], { encoding: 'buffer' })
-    const path = join(homedir(), 'Desktop', `Android ${stamp()}.png`)
+    const png = await run(host.adb(), ['-s', await known(serial), 'exec-out', 'screencap', '-p'], { encoding: 'buffer' })
+    const path = await onDesktop(`Android ${stamp()}.png`)
     await writeFile(path, png)
     return { path }
   },
@@ -233,7 +235,7 @@ const actions = {
     }
     recordings.delete(serial)
     await adb(serial, 'shell', `kill -2 ${running.pid} 2>/dev/null; n=0; while kill -0 ${running.pid} 2>/dev/null && [ $n -lt 20 ]; do n=$((n+1)); sleep 0.25; done`)
-    const path = join(homedir(), 'Desktop', `Android ${stamp()}.mp4`)
+    const path = await onDesktop(`Android ${stamp()}.mp4`)
     await adb(serial, 'pull', running.file, path)
     await adb(serial, 'shell', `rm ${running.file}`)
     if (!(await stat(path)).size) throw new Error('Video trống.')
@@ -242,16 +244,18 @@ const actions = {
   async note({ png }) {
     const data = Buffer.from(String(png), 'base64')
     if (data.readUInt32BE(0) !== 0x89504e47) throw new Error('Ảnh không hợp lệ.')
-    // Chép bằng macOS: trình duyệt nhúng có thể chặn trang ghi ảnh vào clipboard.
-    const folder = await mkdtemp('/tmp/android-note-')
-    const path = join(folder, 'ghi-chu.png')
+    // Chép bằng công cụ của máy: trình duyệt nhúng có thể chặn trang ghi ảnh vào clipboard.
+    const folder = await mkdtemp(join(tmpdir(), 'android-note-'))
+    const file = join(folder, 'ghi-chu.png')
     try {
-      await writeFile(path, data, { mode: 0o600 })
-      await run('/usr/bin/osascript', ['-e', 'on run argv', '-e', 'set the clipboard to (read (POSIX file (item 1 of argv)) as «class PNGf»)', '-e', 'end run', path])
+      await writeFile(file, data, { mode: 0o600 })
+      if (await copyImage(host, file)) return {}
     } finally {
       await rm(folder, { recursive: true, force: true })
     }
-    return {}
+    const path = await onDesktop(`Android ghi chú ${stamp()}.png`)
+    await writeFile(path, data)
+    return { path }
   },
 }
 

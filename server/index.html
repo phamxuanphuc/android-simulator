@@ -364,7 +364,7 @@ function list(near, { devices: ready, found }) {
       ? line(d.name, [d.version && `Android ${d.version}`, d.isWireless ? 'Wi-Fi' : 'USB'].filter(Boolean).join(' · '), el('div', { style: 'display:flex;gap:6px' },
         ...(d.isWireless ? [mini('Ngắt', async e => { e.target.disabled = true; try { await call('disconnect', { serial: d.serial }) } catch (x) { tell(x.message) } })] : []),
         mini('Mở', () => { $('setup').close(); refresh().then(() => choose(d.serial)).catch(e => say(e.message)) })))
-      : line(d.name, d.state === 'unauthorized' ? 'Mở khoá máy và bấm Cho phép gỡ lỗi' : 'Chưa sẵn sàng, thử cắm lại cáp')),
+      : line(d.name, d.state === 'unauthorized' ? 'Mở khoá máy và bấm Cho phép gỡ lỗi' : d.state === 'no permissions' ? 'Linux chưa cho dùng cổng USB này; cần cài quy tắc udev cho Android' : 'Chưa sẵn sàng, thử cắm lại cáp')),
     ...found.filter(f => f.type === 'connect').map(f => { const b = mini('Kết nối', () => join(b, 'Đang kết nối…', () => call('connect', { address: f.address }))); return line(f.name.replace(/^adb-(.+)-\w+$/, '$1'), `${f.address} · cùng mạng`, b) }),
   ]
   near.replaceChildren(rows.length ? el('ul', {}, ...rows) : el('p', { textContent: 'Chưa thấy thiết bị nào. Danh sách tự cập nhật.' }))
@@ -378,6 +378,7 @@ function follow(next) {
   if (job.phase === 'failed') { showJob(); return }
   $('setup').close()
   if (job.phase === 'cancelled') say('Đã huỷ. Phần đã tải được giữ lại để lần sau tải tiếp.')
+  else if (job.warning) { paint(); say(job.warning, true) }
   else if (job.kind === 'adb') openConnect()
   else if (serial) say(`${pretty(job.avd)} đang khởi động. Lát nữa chọn nó ở góc trên bên trái.`)
   else started(job.avd)
@@ -449,9 +450,9 @@ $('draw').onclick = () => { draw(!isDrawing); say(isDrawing ? 'Hình đang dừn
 $('save').onclick = attempt(async () => {
   const c = document.createElement('canvas'); c.width = $('screen').width; c.height = $('screen').height
   const g = c.getContext('2d'); g.drawImage($('screen'), 0, 0); g.drawImage($('ink'), 0, 0)
-  await call('note', { png: c.toDataURL('image/png').split(',')[1] })
+  const { path } = await call('note', { png: c.toDataURL('image/png').split(',')[1] })
   draw(false); play(serial)
-  say('Đã chép ảnh. Bấm ⌘V trong ô chat để dán.')
+  say(path ? `Máy chưa có wl-copy hoặc xclip để chép ảnh, nên đã lưu: ${path}` : `Đã chép ảnh. Bấm ${/Mac/.test(navigator.platform) ? '⌘V' : 'Ctrl+V'} trong ô chat để dán.`)
 })
 $('shot').onclick = attempt(async () => say(`Đã lưu: ${(await call('shot', { serial })).path}`))
 $('rotate').onclick = attempt(() => call('rotate', { serial }))

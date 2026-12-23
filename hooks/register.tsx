@@ -1,7 +1,8 @@
 import type { EngineInterface, Register } from 'claude-code'
 
 const TOOL = 'mcp__android-simulator__open'
-const START = 'PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"; command -v node >/dev/null || { echo "Chưa cài Node.js." >&2; exit 5; }; nohup node "$1/server/server.mjs" "$2" >"$2.log" 2>&1 </dev/null &'
+// App mở từ Dock hay menu có thể không thấy PATH của terminal, nên thử thêm chỗ cài quen thuộc.
+const NODES = ['node', '/opt/homebrew/bin/node', '/usr/local/bin/node', '/usr/bin/node', 'C:/Program Files/nodejs/node.exe']
 
 /** Địa chỉ trang xem; dùng lại máy chủ đang chạy nếu nó còn trả lời. */
 async function viewerUrl($: EngineInterface): Promise<string> {
@@ -18,9 +19,17 @@ async function viewerUrl($: EngineInterface): Promise<string> {
   }
   const now = await running()
   if (now) return now
-  const ran = await $.process.run(['/bin/sh', '-c', START, 'sh', env.CLAUDE_PLUGIN_ROOT ?? '', file])
-  if (ran.exitCode !== 0) throw new Error(ran.stderr.trim() || 'Không khởi động được máy chủ.')
-  for (let i = 0; i < 20; i++) {
+  let problem = 'Chưa cài Node.js. Cần bản 20 trở lên.'
+  let isStarted = false
+  for (const node of NODES) {
+    // Không có tệp này thì `run` từ chối; chuyển sang chỗ kế tiếp.
+    const ran = await $.process.run([node, `${env.CLAUDE_PLUGIN_ROOT}/server/launch.mjs`, file]).catch(() => null)
+    if (!ran) continue
+    if (ran.exitCode === 0) { isStarted = true; break }
+    problem = ran.stderr.trim() || 'Không khởi động được máy chủ.'
+  }
+  if (!isStarted) throw new Error(problem)
+  for (let i = 0; i < 40; i++) {
     await $.clock.sleep(200)
     const url = await running()
     if (url) return url

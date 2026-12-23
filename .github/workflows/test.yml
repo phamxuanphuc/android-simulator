@@ -1,0 +1,20 @@
+name: test
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: node --test server/h264.check.mjs server/setup.check.mjs server/connect.check.mjs server/platform.check.mjs server/server.check.mjs
+      # Máy của GitHub có sẵn Android SDK: tìm đúng adb và chạy được nó.
+      - run: node server/adb.check.mjs

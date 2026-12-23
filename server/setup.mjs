@@ -4,14 +4,12 @@ import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { createReadStream, createWriteStream, existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readdir, rename, rm, stat, statfs, writeFile } from 'node:fs/promises'
-import { cpus } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
+import { unpacker } from './platform.mjs'
 
 const GOOGLE = 'https://dl.google.com/android/repository/'
-const isApple = process.arch === 'arm64' || /Apple/.test(cpus()[0]?.model ?? '')
-const HOST = isApple ? { arch: 'aarch64', abi: 'arm64-v8a', cpu: 'arm64' } : { arch: 'x64', abi: 'x86_64', cpu: 'x86_64' }
 const KINDS = {
   phone: { tag: 'google_apis', display: 'Google APIs', avd: 'Phone_API_36', name: 'Android 16 cho điện thoại', width: 1080, height: 2400, density: 420 },
   adb: { isToolOnly: true },
@@ -20,12 +18,12 @@ const KINDS = {
 const unescape = text => text.replace(/&(lt|gt|quot|apos|amp);/g, (_, n) => ({ lt: '<', gt: '>', quot: '"', apos: "'", amp: '&' })[n])
 
 /** Lấy bản ổn định của một gói trong danh mục của Google. */
-export function findPackage(xml, path, arch) {
+export function findPackage(xml, path, { os, arch }) {
   for (const [, id, body] of xml.matchAll(/<remotePackage path="([^"]+)"[^>]*>(.*?)<\/remotePackage>/gs)) {
     if (id !== path || !body.includes('ref="channel-0"')) continue
     for (const [, archive] of body.matchAll(/<archive>(.*?)<\/archive>/gs)) {
       const get = tag => new RegExp(`<${tag}[^>]*>([^<]+)<`).exec(archive)?.[1].trim()
-      if ((get('host-os') ?? 'macosx') !== 'macosx' || (get('host-arch') ?? arch) !== arch) continue
+      if ((get('host-os') ?? os) !== os || (get('host-arch') ?? arch) !== arch) continue
       const found = { size: Number(get('size')), sha1: get('checksum'), url: get('url') }
       if (!found.size || !/^[0-9a-f]{40}$/.test(found.sha1 ?? '') || !/^[\w.-]+\.zip$/.test(found.url ?? '')) continue
       const license = /<uses-license ref="([^"]+)"/.exec(body)?.[1]
@@ -37,26 +35,28 @@ export function findPackage(xml, path, arch) {
   throw new Error('Google không còn cung cấp gói cần thiết.')
 }
 
-export function createSetup({ sdk, avdHome, base = GOOGLE, host = HOST, retryMs = 2000 }) {
+export function createSetup({ sdk, avdHome, base = GOOGLE, host, retryMs = 2000 }) {
   let job = null
   let control = null
 
   const parts = kind => {
-    const tools = { name: 'Công cụ kết nối (adb)', path: 'platform-tools', dir: 'platform-tools', proof: 'adb', list: '' }
+    const tools = { name: 'Công cụ kết nối (adb)', path: 'platform-tools', dir: 'platform-tools', proof: `adb${host.suffix}`, list: '' }
     if (kind.isToolOnly) return [tools]
     const image = `system-images/android-36/${kind.tag}/${host.abi}`
     return [
       tools,
-      { name: 'Trình giả lập', path: 'emulator', dir: 'emulator', proof: 'emulator', list: '' },
+      { name: 'Trình giả lập', path: 'emulator', dir: 'emulator', proof: `emulator${host.suffix}`, list: '' },
       { name: kind.name, path: image.replaceAll('/', ';'), dir: image, proof: 'system.img', list: `sys-img/${kind.tag}/` },
     ]
   }
   const kindOf = id => { if (!Object.hasOwn(KINDS, id)) throw new Error('Không có loại máy này.'); return KINDS[id] }
 
   async function plan(id) {
+    const kind = kindOf(id)
+    if (!(kind.isToolOnly ? host.hasTools : host.hasEmulator)) throw new Error('Google không phát hành trình giả lập cho loại chip của máy này. Bạn vẫn dùng được máy thật nếu đã có adb.')
     const missing = []
     const lists = new Map()
-    for (const part of parts(kindOf(id))) {
+    for (const part of parts(kind)) {
       if (existsSync(join(sdk, part.dir, part.proof))) continue
       if (existsSync(join(sdk, part.dir))) throw new Error(`Thư mục ${join(sdk, part.dir)} đã có nhưng thiếu tệp. Hãy kiểm tra nó trước khi cài.`)
       if (!lists.has(part.list)) {
@@ -65,8 +65,9 @@ export function createSetup({ sdk, avdHome, base = GOOGLE, host = HOST, retryMs 
         if (!r?.ok) throw new Error('Không tải được danh mục của Google. Hãy kiểm tra mạng.')
         lists.set(part.list, await r.text())
       }
-      missing.push({ ...part, ...findPackage(lists.get(part.list), part.path, host.arch) })
+      missing.push({ ...part, ...findPackage(lists.get(part.list), part.path, host) })
     }
+    if (missing.length && !unpacker(host)) throw new Error('Máy chưa có unzip. Hãy cài nó (Ubuntu, Debian: sudo apt install unzip) rồi thử lại.')
     let at = sdk
     while (!existsSync(at)) at = dirname(at)
     const { bavail, bsize } = await statfs(at)
@@ -105,14 +106,21 @@ export function createSetup({ sdk, avdHome, base = GOOGLE, host = HOST, retryMs 
   async function unpack(part, file, signal) {
     const temp = await mkdtemp(join(sdk, '.android-sim-unpack-'))
     try {
-      await new Promise((resolve, reject) => execFile('/usr/bin/ditto', ['-x', '-k', file, temp], { signal }, (error, _, stderr) =>
+      const tool = unpacker(host)
+      await new Promise((resolve, reject) => execFile(tool.file, tool.args(file, temp), { signal, windowsHide: true, maxBuffer: 64 << 20 }, (error, _, stderr) =>
         error ? reject(new Error(stderr.trim() || error.message)) : resolve()))
       const top = join(temp, basename(part.dir))
       if (!existsSync(join(top, part.proof))) throw new Error('Gói của Google có cấu trúc lạ.')
       const target = join(sdk, part.dir)
       if (existsSync(target)) throw new Error(`Thư mục ${target} vừa được tạo bởi chương trình khác.`)
       await mkdir(dirname(target), { recursive: true })
-      await rename(top, target)
+      // Trình diệt virus trên Windows có thể giữ tệp vừa giải nén trong chốc lát.
+      for (let i = 0; ; i++) {
+        try { await rename(top, target); break } catch (error) {
+          if (i >= 20 || !['EPERM', 'EBUSY', 'EACCES'].includes(error.code)) throw error
+          await new Promise(r => setTimeout(r, 500))
+        }
+      }
     } finally {
       await rm(temp, { recursive: true, force: true })
     }
@@ -131,13 +139,13 @@ export function createSetup({ sdk, avdHome, base = GOOGLE, host = HOST, retryMs 
     await writeFile(join(dir, 'config.ini'), ini({
       'avd.ini.encoding': 'UTF-8', AvdId: name, 'avd.ini.displayname': name.replaceAll('_', ' '), 'PlayStore.enabled': 'no',
       'abi.type': host.abi, 'hw.cpu.arch': host.cpu, 'hw.cpu.ncore': 4, 'hw.ramSize': 2048, 'vm.heapSize': '256M',
-      'disk.dataPartition.size': '6G', 'image.sysdir.1': `system-images/android-36/${kind.tag}/${host.abi}/`,
+      'disk.dataPartition.size': '6G', 'image.sysdir.1': ['system-images', 'android-36', kind.tag, host.abi, ''].join(host.sep),
       'tag.id': kind.tag, 'tag.display': kind.display, 'hw.lcd.width': kind.width, 'hw.lcd.height': kind.height, 'hw.lcd.density': kind.density,
       'hw.initialOrientation': isTv ? 'landscape' : 'portrait', 'hw.gpu.enabled': 'yes', 'hw.gpu.mode': 'auto',
       'hw.keyboard': 'yes', 'hw.dPad': isTv ? 'yes' : 'no', 'hw.mainKeys': isTv ? 'yes' : 'no',
       'hw.accelerometer': isTv ? 'no' : 'yes', 'hw.audioInput': 'no', 'hw.camera.back': 'none', 'hw.camera.front': 'none',
     }))
-    await writeFile(join(avdHome, `${name}.ini`), ini({ 'avd.ini.encoding': 'UTF-8', path: dir, 'path.rel': `avd/${name}.avd`, target: 'android-36' }))
+    await writeFile(join(avdHome, `${name}.ini`), ini({ 'avd.ini.encoding': 'UTF-8', path: dir, 'path.rel': ['avd', `${name}.avd`].join(host.sep), target: 'android-36' }))
     return name
   }
 
@@ -156,7 +164,8 @@ export function createSetup({ sdk, avdHome, base = GOOGLE, host = HOST, retryMs 
       if (!kind.isToolOnly) {
         job.phase = 'create'
         job.avd = await createAvd(kind)
-        await onReady(job.avd)
+        // Máy ảo đã tạo xong; không khởi động được thì chỉ báo lý do, đừng tạo lại lần nữa.
+        await Promise.resolve(onReady(job.avd)).catch(e => { job.warning = e.message })
       }
       await rm(cache, { recursive: true, force: true })
       job.phase = 'ready'
