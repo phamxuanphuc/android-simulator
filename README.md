@@ -14,6 +14,7 @@ The on-screen interface is in Vietnamese; this guide gives the English meaning o
 
 - Live screen with touch, drag and keyboard input
 - A TV remote next to the screen when the device runs Android TV
+- Hold a remote button or a key, and the device sees it held for as long as you do
 - Back, Home, Recents, volume, power and rotate (emulators) for phones
 - Screenshots and screen recordings, saved to your Desktop. Devices that cannot encode video, such as some old emulators, are shown as a series of screenshots and cannot be recorded
 - Notes: draw on the screen in six colours and copy the picture, ready to paste into the chat
@@ -130,7 +131,7 @@ With no virtual device, the page offers to install one; the device menu always h
 ### Everything it runs
 
 - `node server/launch.mjs`, which starts `server/server.mjs` in the background, when you type `/android-sim` or Claude calls the plugin's `open` tool. Its address and log are kept in the plugin's own data folder.
-- `adb` on the device you are viewing: `screenrecord` for the live picture and recordings, `screencap` for screenshots and for the live picture on devices that cannot encode video, `input` for touch and keys, `getprop`, `pm list features`, `input` without arguments and `dumpsys window displays` to learn its version, type, touch support and screen size, `pull` and `rm` for its own recording file, and `emu` to name or rotate an emulator; rotating also turns on auto-rotate in that emulator with `settings`. `adb mdns services` finds devices on your network while the connection dialog is open, and `adb pair`, `adb connect` and `adb disconnect` run when you press their buttons. `adb devices` lists what is connected, and connected devices are asked their version and type for the device menu.
+- `adb` on the device you are viewing: `screenrecord` for the live picture and recordings, `screencap` for screenshots and for the live picture on devices that cannot encode video, `input` for touch and text, `uinput` for keys, so they can be held (it adds a virtual remote to the device while the viewer runs, and `dumpsys input` tells when it is ready; devices that cannot run it get `input` instead), `getprop`, `pm list features`, `input` without arguments and `dumpsys window displays` to learn its version, type, touch support and screen size, `pull` and `rm` for its own recording file, and `emu` to name or rotate an emulator; rotating also turns on auto-rotate in that emulator with `settings`. `adb mdns services` finds devices on your network while the connection dialog is open, and `adb pair`, `adb connect` and `adb disconnect` run when you press their buttons. `adb devices` lists what is connected, and connected devices are asked their version and type for the device menu.
 - `emulator -list-avds`, and `emulator -avd <name> -no-window` when you press Start; on Windows and Linux `emulator -accel-check` runs first.
 - To put a note's picture on the clipboard: `osascript` on macOS, PowerShell on Windows, `wl-copy` or `xclip` on Linux. The temporary file is deleted right after. Without a clipboard tool on Linux, the picture is saved to your Desktop.
 - To find your Desktop folder: PowerShell on Windows, `xdg-user-dir` on Linux.

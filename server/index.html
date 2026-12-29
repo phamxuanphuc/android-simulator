@@ -47,7 +47,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}#ink{p
 .spin{width:26px;height:26px;margin:auto;border-radius:50%;border:2.5px solid var(--line);border-top-color:var(--text);animation:r .8s linear infinite}@keyframes r{to{transform:rotate(1turn)}}
 /* Remote cùng chất liệu với thân máy. */
 #remote{flex:none;align-self:center;margin:0 26px 0 4px;width:122px;padding:16px 12px 22px;border-radius:34px;display:flex;flex-direction:column;align-items:center;gap:13px;background:linear-gradient(#1d1d1e,#0e0e0f);color:#d6d6d6;box-shadow:0 0 0 2.5px var(--rim),0 0 0 3.5px light-dark(#8d8e90,#8a8b8d)}
-#remote button{width:42px;height:42px;border-radius:50%;background:#2b2b2d;display:grid;place-items:center;transition:background .12s}
+#remote button,.side{touch-action:none}#remote button{width:42px;height:42px;border-radius:50%;background:#2b2b2d;display:grid;place-items:center;transition:background .12s}
 #remote button:hover{background:#3b3b3e}#remote button:active,#remote button.hit{background:#5a5a5e}
 #remote .pw{width:34px;height:34px;color:#ff7168}#remote .pw svg{width:17px;height:17px}
 #remote .pad{position:relative;width:98px;height:98px;border-radius:50%;background:#2b2b2d}
@@ -390,7 +390,7 @@ setInterval(() => { if (isWorking(job)) call('job').then(r => follow(r.job)).cat
 
 async function choose(id) {
   const d = devices.find(x => x.serial === id)
-  serial = id; booting = null; isLive = false; isTv = !!d?.isTv; zoom = 1; draw(false); say('')
+  letAllGo(); serial = id; booting = null; isLive = false; isTv = !!d?.isTv; zoom = 1; draw(false); say('')
   if (isTv) size = { width: 1920, height: 1080 }
   paint(); fit(); play(id)
   const info = await call('info', { serial: id })
@@ -415,6 +415,27 @@ fit(); setInterval(refresh, 4000); refresh()
 
 const at = e => { const b = $('screen').getBoundingClientRect(); return { x: (e.clientX - b.left) / b.width, y: (e.clientY - b.top) / b.height } }
 let isDown = false
+// Phím đang giữ, theo nơi giữ nó (nút trên trang hoặc phím trên bàn phím). Nút tương ứng trên remote sáng theo.
+const holding = new Map()
+const light = (key, on) => {
+  const b = $('remote').querySelector(`[data-key=${key}]`)
+  if (on) b?.classList.add('hit'); else setTimeout(() => { if (![...holding.values()].includes(key)) b?.classList.remove('hit') }, 130)
+}
+function hold(from, key) {
+  if (!serial || holding.has(from)) return
+  const isNew = ![...holding.values()].includes(key)
+  holding.set(from, key); light(key, true)
+  if (isNew) send({ type: 'keydown', key })
+}
+function letGo(from) {
+  const key = holding.get(from)
+  if (!key) return
+  holding.delete(from); light(key, false)
+  if (![...holding.values()].includes(key)) send({ type: 'keyup', key })
+}
+const letAllGo = () => { for (const from of [...holding.keys()]) letGo(from) }
+addEventListener('blur', letAllGo)
+document.addEventListener('visibilitychange', () => { if (document.hidden) letAllGo() })
 $('screen').onpointerdown = e => {
   if (e.button) return
   isDown = true; $('screen').setPointerCapture(e.pointerId); $('device').focus()
@@ -429,16 +450,24 @@ $('screen').onpointermove = e => {
 $('screen').onpointerup = $('screen').onpointercancel = e => { if (!isDown) return; isDown = false; if (!isDrawing) send({ type: 'up', ...at(e) }) }
 const names = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Backspace: 'backspace', Delete: 'delete', Tab: 'tab', Escape: 'back' }
 $('device').onkeydown = e => {
+  // macOS không báo thả phím khi đang giữ ⌘.
+  if (e.metaKey || e.ctrlKey) letAllGo()
   if (e.metaKey || e.ctrlKey || isDrawing) return
   const key = e.key === 'Enter' ? (isTv ? 'center' : 'enter') : names[e.key]
-  if (key) { send({ type: 'key', key }); flash(key) }
+  // Trình duyệt tự lặp phím đang giữ; máy Android sẽ tự lặp, nên chỉ báo lần nhấn đầu.
+  if (key) { if (!e.repeat) hold(e.code, key) }
   else if (/^[\x20-\x7e]$/.test(e.key)) send({ type: 'text', text: e.key })
   else return
   e.preventDefault()
 }
-document.querySelectorAll('[data-key]').forEach(b => { b.onclick = () => send({ type: 'key', key: b.dataset.key }) })
-// Gõ phím mũi tên thì nút tương ứng trên remote cũng nháy.
-const flash = key => { const b = $('remote').querySelector(`[data-key=${key}]`); if (b) { b.classList.add('hit'); setTimeout(() => b.classList.remove('hit'), 130) } }
+addEventListener('keyup', e => letGo(e.code))
+document.querySelectorAll('[data-key]').forEach(b => {
+  b.onpointerdown = e => { if (e.button) return; hold(b, b.dataset.key); b.setPointerCapture(e.pointerId) }
+  b.onpointerup = b.onpointercancel = b.onlostpointercapture = () => letGo(b)
+  b.oncontextmenu = e => e.preventDefault()
+  // Trình đọc màn hình và phím Enter trên nút chỉ báo click, không có lúc nhấn và lúc thả.
+  b.onclick = e => { if (!e.detail) { hold(b, b.dataset.key); letGo(b) } }
+})
 // Đổi màu chỉ áp dụng cho nét sau; màu đã chọn giữ cho lần ghi chú tiếp theo.
 document.querySelectorAll('[data-color]').forEach(b => { b.onclick = () => {
   color = ink.strokeStyle = b.dataset.color

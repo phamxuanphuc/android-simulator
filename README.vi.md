@@ -12,6 +12,7 @@ Xem và điều khiển máy ảo Android, Android TV hoặc điện thoại th�
 
 - Xem màn hình trực tiếp, chạm, kéo và gõ phím
 - Có remote ảo cạnh màn hình khi thiết bị là Android TV
+- Giữ nút trên remote hoặc phím trên bàn phím bao lâu thì thiết bị nhận bấy lâu
 - Có nút Quay lại, Trang chủ, Đa nhiệm, âm lượng, nguồn cho điện thoại; máy ảo có thêm nút xoay
 - Chụp ảnh, quay video màn hình rồi lưu ra Desktop. Máy không mã hoá được video, như một số máy ảo đời cũ, sẽ hiện hình bằng ảnh chụp liên tục và không quay được
 - Vẽ ghi chú lên màn hình bằng sáu màu, chép ảnh rồi dán vào ô chat
@@ -131,7 +132,8 @@ Trước khi tải, bạn xem được từng gói, dung lượng, thư mục l�
 
 - `node server/launch.mjs` khi bạn gõ `/android-sim` hoặc Claude gọi công cụ `open` của plugin. Lệnh này bật `server/server.mjs` chạy nền. Địa chỉ và nhật ký của máy chủ nằm trong thư mục dữ liệu riêng của plugin.
 - `adb` trên thiết bị đang xem:
-  - `screenrecord` để truyền hình và quay video, `screencap` để chụp ảnh và để xem hình trên máy không mã hoá được video, `input` để chạm và gõ phím
+  - `screenrecord` để truyền hình và quay video, `screencap` để chụp ảnh và để xem hình trên máy không mã hoá được video, `input` để chạm và gõ chữ
+  - `uinput` để bấm và giữ phím: lệnh này thêm một remote ảo vào thiết bị trong lúc trang xem chạy, `dumpsys input` cho biết khi nào remote sẵn sàng. Máy không chạy được `uinput` thì plugin dùng `input`
   - `getprop`, `pm list features`, `input` không tham số và `dumpsys window displays` để biết phiên bản, loại máy, cách nhận chạm và cỡ màn hình
   - `pull` và `rm` với tệp video do chính plugin quay, `emu` để lấy tên hoặc xoay máy ảo; khi xoay, plugin bật luôn tự xoay trong máy ảo đó bằng `settings`
 - `adb devices` để liệt kê máy đang kết nối. Plugin cũng hỏi phiên bản và loại của các máy này để hiện trong menu.

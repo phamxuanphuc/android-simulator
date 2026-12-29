@@ -11,6 +11,7 @@ import { existsSync } from 'node:fs'
 import { checkAcceleration, copyImage, describeHost, desktopFolder } from './platform.mjs'
 import { splitter } from './h264.mjs'
 import { createTouch } from './touch.mjs'
+import { createKeys, createRemote } from './keys.mjs'
 import { createSetup } from './setup.mjs'
 import { createConnector, isWireless } from './connect.mjs'
 
@@ -23,10 +24,6 @@ const onDesktop = async name => join(await (desktop ??= desktopFolder(host)), na
 const infoFile = process.argv[2]
 const token = randomBytes(18).toString('hex')
 
-const KEYS = {
-  back: 4, home: 3, recents: 187, power: 26, volume_up: 24, volume_down: 25, play_pause: 85,
-  up: 19, down: 20, left: 21, right: 22, center: 23, enter: 66, backspace: 67, delete: 112, tab: 61,
-}
 const run = (file, args, options = {}) => new Promise((resolve, reject) =>
   execFile(file, args, { timeout: 15000, maxBuffer: 64 << 20, windowsHide: true, ...options }, (error, stdout, stderr) =>
     error ? reject(new Error(String(stderr).trim() || error.message)) : resolve(stdout)))
@@ -61,6 +58,7 @@ async function describe(device) {
       version: version.trim(),
       // Không đọc được thì coi như máy mới, vì đó là trường hợp thường gặp.
       hasMotion: !usage.includes('swipe') || usage.includes('motionevent'),
+      hasDuration: usage.includes('--duration'),
       isTv: /android\.software\.leanback|android\.hardware\.type\.television/.test(features),
       ...(avd ? { avd: avd.split('\n')[0].trim(), name: avd.split('\n')[0].trim().replaceAll('_', ' ') } : {}),
     })
@@ -92,7 +90,9 @@ function shellFor(serial) {
   s = { queue: [], isBusy: false, child }
   let seen = ''
   const next = () => {
-    const job = s.queue.shift()
+    let job = s.queue.shift()
+    // Phím của remote ảo không qua shell này, nhưng vẫn đợi đúng lượt.
+    while (typeof job?.command === 'function') { job.command(); job = s.queue.shift() }
     s.isBusy = !!job
     if (job) child.stdin.write(`${job.command} </dev/null >/dev/null 2>&1; echo __done__\n`)
   }
@@ -102,13 +102,20 @@ function shellFor(serial) {
     if (!s.isBusy) next()
   }
   s.touch = createTouch({ push: s.push, hasMotion: () => traits.get(serial)?.hasMotion ?? true })
+  const remote = createRemote({
+    open: command => spawn(host.adb(), ['-s', serial, 'shell', command], { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true }),
+    run: command => adb(serial, 'shell', command),
+    isTv: !!traits.get(serial)?.isTv,
+  })
+  s.keys = createKeys({ push: s.push, isBusy: () => s.isBusy, remote, hasDuration: () => !!traits.get(serial)?.hasDuration })
   child.stdout.on('data', data => {
     seen += data
     while (seen.includes('__done__')) { seen = seen.slice(seen.indexOf('__done__') + 8); next() }
   })
   child.stdin.on('error', () => {})
-  child.on('error', () => shells.delete(serial))
-  child.on('exit', () => shells.delete(serial))
+  const drop = () => { if (shells.get(serial) === s) shells.delete(serial); s.keys.close() }
+  child.on('error', drop)
+  child.on('exit', drop)
   shells.set(serial, s)
   return s
 }
@@ -116,10 +123,8 @@ const quote = text => `'${text.replaceAll("'", `'\\''`)}'`
 
 function input(serial, event, size) {
   const shell = shellFor(serial)
-  if (event.type === 'key') {
-    if (!Object.hasOwn(KEYS, event.key)) throw new Error('Phím không hỗ trợ.')
-    return shell.push(`input keyevent ${KEYS[event.key]}`)
-  }
+  if (event.type === 'keydown') return shell.keys.press(event.key)
+  if (event.type === 'keyup') return shell.keys.release(event.key)
   if (event.type === 'text') {
     if (typeof event.text !== 'string' || !/^[\x20-\x7e]{1,500}$/.test(event.text)) throw new Error('Chỉ gõ được chữ không dấu.')
     return shell.push(`input text ${quote(event.text.replaceAll(' ', '%s'))}`)
@@ -152,6 +157,8 @@ async function stream(request, response, serial) {
     isOver = true
     viewers--; lastSeen = Date.now()
     clearInterval(watch); stop(); response.end()
+    // Trang đóng giữa lúc đang giữ thì không còn ai báo thả phím.
+    shells.get(serial)?.keys.releaseAll()
   }
   response.on('close', end)
   // Xoay màn hình đổi kích thước: đóng luồng để trang nối lại theo cỡ mới.
@@ -214,6 +221,8 @@ const actions = {
   },
   async info({ serial }) {
     const device = await describe({ serial: await known(serial), state: 'device', isEmulator: serial.startsWith('emulator-') })
+    // Remote ảo cần chừng một giây để sẵn sàng; mở trước để lần bấm đầu đã giữ được.
+    if (device.isTv) shellFor(serial).keys.prepare()
     return { isTv: !!device.isTv, isRecording: recordings.has(serial) }
   },
   async input({ serial, events }) {
@@ -329,7 +338,7 @@ server.listen(0, '127.0.0.1', async () => {
 // Không ai xem trong 10 phút thì tự tắt.
 setInterval(() => { if (!viewers && !recordings.size && !setup.isBusy() && Date.now() - lastSeen > 600000) stop() }, 30000)
 async function stop() {
-  for (const s of shells.values()) s.child.kill()
+  for (const s of shells.values()) { s.keys.close(); s.child.kill() }
   if (infoFile) await unlink(infoFile).catch(() => {})
   process.exit(0)
 }
